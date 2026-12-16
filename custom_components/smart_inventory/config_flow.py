@@ -19,12 +19,14 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_BLOCKED_SENDERS,
     CONF_CREATE_PLACEHOLDER,
     CONF_DEFAULT_DEPRECIATION_YEARS,
     CONF_EXCLUDE_KEYWORDS,
     CONF_FOLDERS,
     CONF_INCLUDE_KEYWORDS,
     CONF_LOOKBACK_DAYS,
+    CONF_MIN_PRICE,
     CONF_OLLAMA_MODEL,
     CONF_OLLAMA_URL,
     CONF_PROVIDER,
@@ -34,6 +36,7 @@ from .const import (
     DEFAULT_DEPRECIATION_YEARS,
     DEFAULT_FOLDERS,
     DEFAULT_LOOKBACK_DAYS,
+    DEFAULT_MIN_PRICE,
     DEFAULT_OLLAMA_MODEL,
     DEFAULT_RESIDUAL_PERCENT,
     DEFAULT_SCAN_INTERVAL,
@@ -42,7 +45,11 @@ from .const import (
     SUBENTRY_MAIL,
 )
 from .mail_fetch import IMAP_SERVERS, MailAuthError, MailConnectionError, check_login
-from .mail_parser import DEFAULT_EXCLUDE_KEYWORDS, DEFAULT_INCLUDE_KEYWORDS
+from .mail_parser import (
+    DEFAULT_BLOCKED_SENDERS,
+    DEFAULT_EXCLUDE_KEYWORDS,
+    DEFAULT_INCLUDE_KEYWORDS,
+)
 
 
 def _number(min_: float, max_: float, step: float, unit: str | None = None):
@@ -86,6 +93,14 @@ def _mail_schema(options: dict[str, Any]) -> dict:
             CONF_EXCLUDE_KEYWORDS,
             default=options.get(CONF_EXCLUDE_KEYWORDS, ", ".join(DEFAULT_EXCLUDE_KEYWORDS)),
         ): multiline,
+        vol.Optional(
+            CONF_BLOCKED_SENDERS,
+            default=options.get(CONF_BLOCKED_SENDERS, ", ".join(DEFAULT_BLOCKED_SENDERS)),
+        ): multiline,
+        vol.Required(
+            CONF_MIN_PRICE,
+            default=options.get(CONF_MIN_PRICE, DEFAULT_MIN_PRICE),
+        ): _number(0, 100000, 1, "€"),
         vol.Required(
             CONF_CREATE_PLACEHOLDER,
             default=options.get(CONF_CREATE_PLACEHOLDER, DEFAULT_CREATE_PLACEHOLDER),

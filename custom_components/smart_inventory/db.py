@@ -244,9 +244,10 @@ class InventoryDB:
             like = f"%{search}%"
             sql += (
                 " AND (name LIKE ? OR manufacturer LIKE ? OR model LIKE ?"
-                " OR serial_number LIKE ? OR location LIKE ? OR notes LIKE ?)"
+                " OR serial_number LIKE ? OR location LIKE ? OR notes LIKE ?"
+                " OR shop LIKE ?)"
             )
-            args.extend([like] * 6)
+            args.extend([like] * 7)
         sql += " ORDER BY name COLLATE NOCASE"
         with self._lock:
             rows = self.conn.execute(sql, args).fetchall()

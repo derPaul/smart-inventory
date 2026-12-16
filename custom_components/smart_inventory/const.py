@@ -42,11 +42,14 @@ CONF_EXCLUDE_KEYWORDS = "exclude_keywords"
 CONF_CREATE_PLACEHOLDER = "create_placeholder"
 CONF_OLLAMA_URL = "ollama_url"
 CONF_OLLAMA_MODEL = "ollama_model"
+CONF_BLOCKED_SENDERS = "blocked_senders"
+CONF_MIN_PRICE = "min_price"
 
 DEFAULT_SCAN_INTERVAL = 60  # minutes, 0 = only manually
 DEFAULT_LOOKBACK_DAYS = 90
 DEFAULT_CREATE_PLACEHOLDER = True
 DEFAULT_OLLAMA_MODEL = "qwen2.5:7b"
+DEFAULT_MIN_PRICE = 30
 
 PROVIDERS = ("gmail", "webde", "gmx", "other")
 DEFAULT_FOLDERS = {

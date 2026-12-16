@@ -158,6 +158,29 @@ async def ws_manual_delete(hass, connection, msg):
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/bulk",
+        vol.Required("action"): vol.In(("confirm", "delete")),
+        vol.Optional("category"): str,
+        vol.Optional("area_id"): str,
+        vol.Optional("status"): vol.In(STATUSES),
+        vol.Optional("search"): str,
+    }
+)
+@websocket_api.async_response
+@_handle_errors
+async def ws_bulk(hass, connection, msg):
+    """Apply an action to all items matching the panel's current filters."""
+    filters = {k: msg[k] for k in ("category", "area_id", "status", "search") if msg.get(k)}
+    if msg["action"] == "delete" and filters.get("status") != "pending":
+        # Safety net: bulk delete only works on unconfirmed items.
+        connection.send_error(msg["id"], "invalid", "Bulk delete requires status pending")
+        return
+    count = await get_manager(hass).async_bulk(msg["action"], filters)
+    connection.send_result(msg["id"], {"count": count})
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/scan_email"})
 @websocket_api.async_response
 @_handle_errors
@@ -196,5 +219,6 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_manual_delete,
         ws_scan_email,
         ws_mail_status,
+        ws_bulk,
     ):
         websocket_api.async_register_command(hass, handler)

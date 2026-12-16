@@ -65,7 +65,39 @@ DEFAULT_EXCLUDE_KEYWORDS = (
     "feedback",
     "umfrage",
     "wie zufrieden",
+    "erinnerung",
+    "letzte bestellung",
+    "geschenk",
 )
+
+# Senders whose mails are about services, subscriptions, food or fees rather
+# than household items. Matched against the end of the sender address.
+DEFAULT_BLOCKED_SENDERS = (
+    "apple.com",
+    "google.com",
+    "starbucks.com",
+    "uber.com",
+    "lieferando.de",
+    "wolt.com",
+    "deliveroo.de",
+    "telekom.de",
+    "vodafone.de",
+    "o2online.de",
+    "1und1.de",
+    "ionos.de",
+    "strato.de",
+    "hosteurope.de",
+    "netflix.com",
+    "spotify.com",
+    "dhl.com",
+    "dhl.de",
+    "deutschebahn.com",
+    "bahn.de",
+    "bvg.de",
+)
+
+# Forwarded/replied mails are usually someone else's purchase or a discussion.
+_FORWARD = re.compile(r"^\s*(fwd?|wg|aw|re|tr)\s*:", re.IGNORECASE)
 
 # Shipping / payment notices: they may contain items (deduplicated by order
 # number), but never justify a placeholder of their own.
@@ -208,18 +240,39 @@ def _sender(msg: EmailMessage) -> tuple[str, str]:
     return name, _address_in(raw) if "@" not in address else address.lower()
 
 
+def is_blocked_sender(address: str, blocked) -> bool:
+    """True if the address equals or ends with one of the blocked entries."""
+    address = address.lower()
+    domain = address.rsplit("@", 1)[-1]
+    for entry in blocked:
+        entry = entry.strip().lower().lstrip("@")
+        if not entry:
+            continue
+        if "@" in entry:
+            if address == entry:
+                return True
+        elif domain == entry or domain.endswith("." + entry):
+            return True
+    return False
+
+
 def is_purchase_candidate(
     subject: str,
     sender: str = "",
     include: tuple[str, ...] | list[str] = DEFAULT_INCLUDE_KEYWORDS,
     exclude: tuple[str, ...] | list[str] = DEFAULT_EXCLUDE_KEYWORDS,
+    blocked: tuple[str, ...] | list[str] = DEFAULT_BLOCKED_SENDERS,
 ) -> bool:
     """Cheap pre-filter on the subject so only relevant mails are downloaded."""
     subj = _norm(subject).lower()
     if not subj:
         return False
+    if _FORWARD.match(subj):
+        return False
     address = _address_in(sender)
     if PROMO_SENDER.search(address.split("@", 1)[0]):
+        return False
+    if is_blocked_sender(address, blocked):
         return False
     if any(word and word.lower() in subj for word in exclude):
         return False

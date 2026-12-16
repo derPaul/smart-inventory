@@ -95,6 +95,10 @@ def test_parse_amount(text, value):
         ("Köstliche Angebote für deine nächsten Bestellungen 🍴", False),
         ("Passend zu Deiner Bestellung – das könnte Dich interessieren", False),
         ("Eine Lieferung aus der Bestellung #GMK25446 ist unterwegs", True),
+        ("Fwd: Zahlungsinformation zu deiner Bestellung bei Zara", False),
+        ("WG: Ihre Bestellung 123", False),
+        ("Kurze Erinnerung zu deiner Bestellung bei Zalando.", False),
+        ("Geschenk für Deine letzte Bestellung", False),
         ("", False),
     ],
 )
@@ -173,3 +177,13 @@ def test_shop_name_cleanup():
     assert shop_from_sender(
         "Telekom Deutschland GmbH {NoReply}", "rechnungonline@telekom.de"
     ) == "Telekom Deutschland GmbH"
+
+
+def test_blocked_senders():
+    assert not is_purchase_candidate("Deine Rechnung von Apple", "Apple <no_reply@email.apple.com>")
+    assert not is_purchase_candidate("Ihre Rechnung", "x <rechnungsstelle@1und1.de>")
+    assert is_purchase_candidate("Ihre Bestellung", "Shop <a@pineapple.com>")
+    assert not is_purchase_candidate(
+        "Ihre Bestellung", "Shop <a@shop.de>", blocked=["a@shop.de"]
+    )
+    assert is_purchase_candidate("Ihre Bestellung", "Shop <b@shop.de>", blocked=["a@shop.de"])

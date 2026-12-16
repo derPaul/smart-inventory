@@ -47,7 +47,7 @@ async def _setup(hass, tmp_path, subentries=(), options=None):
     await async_setup_component(hass, "http", {})
     entry = MockConfigEntry(
         domain=DOMAIN,
-        options={"scan_interval": 0, **(options or {})},
+        options={"scan_interval": 0, "min_price": 0, **(options or {})},
         subentries_data=list(subentries),
     )
     entry.add_to_hass(hass)
@@ -395,3 +395,60 @@ async def test_forget_processed(hass: HomeAssistant, tmp_path):
         DOMAIN, "scan_email", {"forget_processed": True}, blocking=True, return_response=True
     )
     assert result["new_items"] == 5
+
+
+async def test_min_price(hass: HomeAssistant, tmp_path):
+    entry = await _setup(hass, tmp_path, [_account()], {"min_price": 30})
+    result = await hass.services.async_call(
+        DOMAIN, "scan_email", {}, blocking=True, return_response=True
+    )
+    names = sorted(i["name"] for i in await entry.runtime_data.async_list())
+    # HDMI-Kabel (9,99 €) and Hue (14,99 €/Stück) are below 30 €
+    assert names == ["Anker USB-C Ladegerät 65W", "Heizungssteuerung Smart Thermostat",
+                     "LG OLED55C47LA"]
+    assert result["new_items"] == 3
+
+
+async def test_blocked_senders_and_forwards(hass: HomeAssistant, tmp_path):
+    FakeIMAP.mailboxes["INBOX"] = {
+        1: _mail("Deine Rechnung von Apple", "Apple <no_reply@email.apple.com>",
+                 "iCloud+ 2,99 EUR", "a1@x"),
+        2: _mail("Fwd: Zahlungsinformation zu deiner Bestellung bei Zara",
+                 "Jemand <someone@gmail.com>", "Kleid 49,99 EUR", "f1@x"),
+        3: _mail("Kurze Erinnerung zu deiner Bestellung", "Zalando <info@zalando.de>",
+                 "Schuhe 89,99 EUR", "e1@x"),
+        4: _mail("Ihre Bestellung bei MyShop", "MyShop <order@myshop.de>",
+                 "Bestellung 12345\r\n\r\n1 x Akku-Staubsauger X5    249,00 EUR", "m1@x"),
+    }
+    entry = await _setup(
+        hass, tmp_path, [_account()], {"blocked_senders": "apple.com, someone@gmail.com"}
+    )
+    result = await hass.services.async_call(
+        DOMAIN, "scan_email", {}, blocking=True, return_response=True
+    )
+    assert result["accounts"][0]["candidates"] == 1
+    assert [i["name"] for i in await entry.runtime_data.async_list()] == ["Akku-Staubsauger X5"]
+
+
+async def test_bulk_actions(hass: HomeAssistant, tmp_path, hass_ws_client):
+    entry = await _setup(hass, tmp_path, [_account()])
+    await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
+    client = await hass_ws_client(hass)
+
+    # bulk delete is refused for confirmed items
+    await client.send_json_auto_id({"type": f"{DOMAIN}/bulk", "action": "delete"})
+    assert not (await client.receive_json())["success"]
+
+    await client.send_json_auto_id(
+        {"type": f"{DOMAIN}/bulk", "action": "delete", "status": "pending",
+         "search": "Versandhaus"}
+    )
+    res = await client.receive_json()
+    assert res["result"]["count"] == 2  # Hue + Anker, found via shop name
+
+    await client.send_json_auto_id(
+        {"type": f"{DOMAIN}/bulk", "action": "confirm", "status": "pending"}
+    )
+    assert (await client.receive_json())["result"]["count"] == 3
+    items = await entry.runtime_data.async_list()
+    assert {i["status"] for i in items} == {"active"} and len(items) == 3

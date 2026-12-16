@@ -16,15 +16,18 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
 
 from .const import (
+    CONF_BLOCKED_SENDERS,
     CONF_CREATE_PLACEHOLDER,
     CONF_EXCLUDE_KEYWORDS,
     CONF_FOLDERS,
     CONF_INCLUDE_KEYWORDS,
     CONF_LOOKBACK_DAYS,
+    CONF_MIN_PRICE,
     CONF_OLLAMA_MODEL,
     CONF_OLLAMA_URL,
     DEFAULT_CREATE_PLACEHOLDER,
     DEFAULT_LOOKBACK_DAYS,
+    DEFAULT_MIN_PRICE,
     DEFAULT_OLLAMA_MODEL,
     NOTIFICATION_ID,
     PANEL_URL_PATH,
@@ -36,6 +39,7 @@ from .db import DuplicateItem, InventoryError
 from .mail_fetch import MailAuthError, MailConnectionError, connect, fetch_folder
 from .mail_llm import async_extract_with_ollama
 from .mail_parser import (
+    DEFAULT_BLOCKED_SENDERS,
     DEFAULT_EXCLUDE_KEYWORDS,
     DEFAULT_INCLUDE_KEYWORDS,
     SHIPPING_SUBJECT,
@@ -113,6 +117,16 @@ class MailImporter:
         value = self._options.get(CONF_EXCLUDE_KEYWORDS)
         return split_list(value) if value is not None else list(DEFAULT_EXCLUDE_KEYWORDS)
 
+    def _blocked(self) -> list[str]:
+        value = self._options.get(CONF_BLOCKED_SENDERS)
+        return split_list(value) if value is not None else list(DEFAULT_BLOCKED_SENDERS)
+
+    def _min_price(self) -> float:
+        return float(self._options.get(CONF_MIN_PRICE, DEFAULT_MIN_PRICE) or 0)
+
+    def _too_cheap(self, price: float | None) -> bool:
+        return price is not None and price < self._min_price()
+
     @property
     def scanning(self) -> bool:
         return self._lock.locked() or self._unsub_continue is not None
@@ -183,7 +197,7 @@ class MailImporter:
             )
             for folder in folders
         }
-        include, exclude = self._include(), self._exclude()
+        include, exclude, blocked = self._include(), self._exclude(), self._blocked()
 
         def _fetch() -> dict[str, Any]:
             conn = connect(
@@ -198,7 +212,7 @@ class MailImporter:
                         last_uid=states[folder][1],
                         since=since,
                         is_candidate=lambda subj, sender: is_purchase_candidate(
-                            subj, sender, include=include, exclude=exclude
+                            subj, sender, include=include, exclude=exclude, blocked=blocked
                         ),
                     )
                     for folder in folders
@@ -272,13 +286,19 @@ class MailImporter:
 
         created = 0
         prefix = _order_prefix(mail)
-        if items:
+        found_any = bool(items)
+        items = [i for i in items if not self._too_cheap(i.price)]
+        if found_any and not items:
+            result = "below_min_price"
+        elif items:
             for item in items:
                 created += await self._create(mail, item, key)
             if created and prefix:
                 await self._drop_placeholders(prefix)
             result = method
-        elif await self._placeholder_wanted(mail, prefix):
+        elif not self._too_cheap(mail.total) and await self._placeholder_wanted(
+            mail, prefix
+        ):
             placeholder = ParsedItem(
                 name=f"Einkauf bei {mail.shop or mail.sender_address}",
                 price=mail.total,

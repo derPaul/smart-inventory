@@ -34,6 +34,7 @@ const MAIL_RESULTS = {
   llm: "Artikel erkannt (Ollama)",
   placeholder: "Platzhalter angelegt",
   none: "Keine Artikel gefunden",
+  below_min_price: "Nur Artikel unter dem Mindestpreis",
 };
 
 const esc = (value) =>
@@ -150,7 +151,7 @@ class SmartInventoryPanel extends HTMLElement {
       <div class="content">
         <div class="stats" id="stats"></div>
         <div class="filters">
-          <input id="search" type="search" placeholder="Suchen (Name, Hersteller, Seriennr., Ort …)">
+          <input id="search" type="search" placeholder="Suchen (Name, Hersteller, Händler, Seriennr., Ort …)">
           <select id="f-category"></select>
           <select id="f-area"></select>
           <select id="f-status">
@@ -158,6 +159,7 @@ class SmartInventoryPanel extends HTMLElement {
             ${Object.entries(STATUS_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}
           </select>
         </div>
+        <div id="bulk" class="bulk hidden"></div>
         <div id="list" class="list"></div>
       </div>
       <dialog id="edit"></dialog>
@@ -227,6 +229,7 @@ class SmartInventoryPanel extends HTMLElement {
       this._load();
     });
     this._renderFilters();
+    this._renderBulk();
 
     const list = root.getElementById("list");
     if (!this._items.length) {
@@ -265,6 +268,42 @@ class SmartInventoryPanel extends HTMLElement {
     list.querySelectorAll("tr[data-id]").forEach((row) =>
       row.addEventListener("click", () => this._openDetail(row.dataset.id))
     );
+  }
+
+  _renderBulk() {
+    const bar = this.shadowRoot.getElementById("bulk");
+    const show = this._filters.status === "pending" && this._items.length > 0;
+    bar.classList.toggle("hidden", !show);
+    if (!show) return;
+    const n = this._items.length;
+    const scope = this._filters.search ? ` passend zu „${esc(this._filters.search)}“` : "";
+    bar.innerHTML = `
+      <span>${n} zu prüfende Einträge${scope}</span>
+      <span class="spacer"></span>
+      <button data-bulk="confirm">Alle ${n} bestätigen</button>
+      <button class="danger" data-bulk="delete">Alle ${n} verwerfen</button>`;
+    bar.querySelectorAll("[data-bulk]").forEach((b) =>
+      b.addEventListener("click", () => this._bulk(b.dataset.bulk, n))
+    );
+  }
+
+  async _bulk(action, n) {
+    const question =
+      action === "delete"
+        ? `${n} Einträge verwerfen? Die zugehörigen Mails werden nicht erneut ausgewertet.`
+        : `${n} Einträge als geprüft übernehmen?`;
+    if (!confirm(question)) return;
+    const msg = { type: `${DOMAIN}/bulk`, action };
+    for (const [key, value] of Object.entries(this._filters)) {
+      if (value) msg[key] = value;
+    }
+    try {
+      const res = await this._hass.callWS(msg);
+      this._toast(`${res.count} Einträge ${action === "delete" ? "verworfen" : "bestätigt"}.`);
+      await this._load();
+    } catch (err) {
+      this._toast(`Fehler: ${err.message || err}`);
+    }
   }
 
   // -------------------------------------------------------------- detail
@@ -650,7 +689,12 @@ const STYLE = `
   }
   button.primary { background: var(--primary-color); color: var(--text-primary-color, white); border-color: transparent; }
   .toolbar button.primary { background: rgba(255,255,255,.18); }
-  .hidden { display: none; }
+  .hidden { display: none !important; }
+  .bulk {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 10px 12px; margin-bottom: 12px; border-radius: var(--si-radius);
+    background: rgba(255,152,0,.12);
+  }
   .notice-actions { margin-top: 8px; }
   .notice-actions button.small { margin-left: 0; margin-right: 8px; }
   .err { color: var(--error-color, #db4437); }

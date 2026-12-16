@@ -31,7 +31,9 @@
           "exclude_keywords": "Betreff enthält keines von",
           "create_placeholder": "Platzhalter anlegen, wenn keine Artikel erkannt werden",
           "ollama_url": "Ollama-Server (optional)",
-          "ollama_model": "Ollama-Modell"
+          "ollama_model": "Ollama-Modell",
+          "blocked_senders": "Absender ignorieren",
+          "min_price": "Mindestpreis"
         },
         "data_description": {
           "default_depreciation_years": "Wird für die Berechnung des Zeitwerts verwendet, wenn beim Artikel nichts angegeben ist.",
@@ -42,7 +44,9 @@
           "exclude_keywords": "Kommagetrennt, z. B. Storno- oder Rücksendungsmails.",
           "create_placeholder": "Bei Bestellmails ohne erkennbare Artikel wird ein Eintrag „Einkauf bei …“ zum Prüfen angelegt.",
           "ollama_url": "Nur nötig für KI-Auswertung im Heimnetz, z. B. http://192.168.1.50:11434. Leer lassen = reine Regel-Auswertung auf dem Home-Assistant-Gerät.",
-          "ollama_model": "Wird nur mit Ollama-Server verwendet."
+          "ollama_model": "Wird nur mit Ollama-Server verwendet.",
+          "blocked_senders": "Kommagetrennt: Domains (z. B. apple.com, gilt auch für Subdomains) oder ganze Adressen. Mails dieser Absender werden nicht heruntergeladen.",
+          "min_price": "Artikel mit niedrigerem Preis werden nicht eingetragen (0 = alle). Artikel ohne erkannten Preis werden immer eingetragen."
         }
       }
     }

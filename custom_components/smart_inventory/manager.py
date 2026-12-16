@@ -117,6 +117,25 @@ class InventoryManager:
         await self._run(self._remove_files, files)
         self._notify("deleted", item_id)
 
+    async def async_bulk(self, action: str, filters: dict[str, Any]) -> int:
+        """Confirm or delete every item matching the filters. Returns count."""
+        items = await self._run(self.db.list_items, **filters)
+
+        def _apply() -> list[str]:
+            files: list[str] = []
+            for item in items:
+                if action == "delete":
+                    files += self.db.delete_item(item["id"])
+                else:
+                    self.db.update_item(item["id"], {"status": "active"})
+            return files
+
+        files = await self._run(_apply)
+        await self._run(self._remove_files, files)
+        if items:
+            self._notify(f"bulk_{action}")
+        return len(items)
+
     async def async_categories(self) -> list[str]:
         return await self._run(self.db.categories)
 
