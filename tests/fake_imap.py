@@ -50,7 +50,9 @@ class FakeIMAP:
                 raw = box[uid]
                 if "HEADER.FIELDS" in what:
                     msg = message_from_bytes(raw, policy=policy.default)
-                    header = f"Subject: {msg['Subject']}\r\n\r\n".encode()
+                    header = (
+                        f"Subject: {msg['Subject']}\r\nFrom: {msg['From']}\r\n\r\n"
+                    ).encode()
                     out.append((f"{uid} (UID {uid} BODY[HEADER] {{1}}".encode(), header))
                 else:
                     out.append((f"{uid} (UID {uid} BODY[] {{1}}".encode(), raw))

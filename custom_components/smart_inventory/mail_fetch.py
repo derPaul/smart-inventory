@@ -87,11 +87,12 @@ def _uids(data: list) -> list[int]:
     return [int(x) for x in data[0].split()]
 
 
-def _subjects(conn: imaplib.IMAP4_SSL, uids: list[int]) -> dict[int, str]:
-    result: dict[int, str] = {}
+def _subjects(conn: imaplib.IMAP4_SSL, uids: list[int]) -> dict[int, tuple[str, str]]:
+    """Subject and From header of each uid."""
+    result: dict[int, tuple[str, str]] = {}
     for start in range(0, len(uids), HEADER_BATCH):
         chunk = ",".join(str(u) for u in uids[start : start + HEADER_BATCH])
-        typ, data = conn.uid("FETCH", chunk, "(UID BODY.PEEK[HEADER.FIELDS (SUBJECT)])")
+        typ, data = conn.uid("FETCH", chunk, "(UID BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)])")
         if typ != "OK":
             raise MailConnectionError(f"FETCH failed: {data!r}")
         for part in data:
@@ -101,7 +102,10 @@ def _subjects(conn: imaplib.IMAP4_SSL, uids: list[int]) -> dict[int, str]:
             if not match:
                 continue
             header = message_from_bytes(part[1], policy=policy.default)
-            result[int(match.group(1))] = str(header.get("Subject", ""))
+            result[int(match.group(1))] = (
+                str(header.get("Subject", "")),
+                str(header.get("From", "")),
+            )
     return result
 
 
@@ -112,7 +116,7 @@ def fetch_folder(
     uidvalidity: int | None,
     last_uid: int | None,
     since: date,
-    is_candidate: Callable[[str], bool],
+    is_candidate: Callable[[str, str], bool],
 ) -> FolderResult:
     """Return new candidate messages of one folder since the last run."""
     typ, data = conn.select(_quote(folder), readonly=True)
@@ -138,7 +142,9 @@ def fetch_folder(
 
     window = uids[:HEADER_WINDOW]
     subjects = _subjects(conn, window)
-    candidates = [uid for uid in window if is_candidate(subjects.get(uid, ""))]
+    candidates = [
+        uid for uid in window if is_candidate(*subjects.get(uid, ("", "")))
+    ]
     if len(candidates) > MAX_BODIES_PER_RUN:
         candidates = candidates[:MAX_BODIES_PER_RUN]
         done_until = candidates[-1]

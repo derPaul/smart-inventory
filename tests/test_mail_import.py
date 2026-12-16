@@ -361,3 +361,37 @@ async def test_deep_scan_continues_in_background(hass: HomeAssistant, tmp_path):
     assert not entry.runtime_data.importer.scanning
     # one notification at the end, counting the whole deep scan
     assert notify.call_count == 1
+
+
+async def test_payment_provider_creates_shop_placeholder(hass: HomeAssistant, tmp_path):
+    FakeIMAP.mailboxes["INBOX"] = {
+        1: _mail(
+            "Ihr Einkauf bei Miele Vertriebsgesellschaft Deutschland KG – Sie bezahlen in 30 Tagen",
+            "service@paypal.de <service@paypal.de>",
+            "<p>Sie zahlen 99,90 EUR in 30 Tagen.</p>", "pp1@x", ctype="text/html",
+        ),
+        2: _mail("Zahlungsinformation für deine Bestellung bei babymarkt",
+                 "Klarna <noreply-de@klarna.de>", "Betrag: 77,80 EUR", "k1@x"),
+    }
+    entry = await _setup(hass, tmp_path, [_account()])
+    await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
+    items = await entry.runtime_data.async_list()
+    assert sorted((i["name"], i["purchase_price"], i["shop"]) for i in items) == [
+        ("Einkauf bei Miele Vertriebsgesellschaft Deutschland KG", 99.9,
+         "Miele Vertriebsgesellschaft Deutschland KG"),
+        ("Einkauf bei babymarkt", 77.8, "babymarkt"),
+    ]
+
+
+async def test_forget_processed(hass: HomeAssistant, tmp_path):
+    entry = await _setup(hass, tmp_path, [_account()])
+    result = await hass.services.async_call(
+        DOMAIN, "scan_email", {}, blocking=True, return_response=True
+    )
+    assert result["new_items"] == 5
+    for item in await entry.runtime_data.async_list():
+        await entry.runtime_data.async_delete(item["id"])
+    result = await hass.services.async_call(
+        DOMAIN, "scan_email", {"forget_processed": True}, blocking=True, return_response=True
+    )
+    assert result["new_items"] == 5

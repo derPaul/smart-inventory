@@ -87,7 +87,10 @@ _NON_ITEM = re.compile(
     r"betrag|shipping|handling|pfand|bestell(nummer|nr|datum|ung)|"
     r"auftrag|rechnungs(nummer|nr|datum|adresse)|kunden(nummer|nr)|"
     r"\border\b|guthaben|\bpunkte\b|bonus|gebühr|service ?pauschale|"
-    r"zahlungsart|vorkasse|paypal|kreditkarte|lastschrift|klarna)",
+    r"zahlungsart|vorkasse|paypal|kreditkarte|lastschrift|klarna|"
+    r"verwendungszweck|ladenbeleg|\bvisa\b|mastercard|maestro|american express|"
+    r"\biban\b|\bbic\b|\buvp\b|statt\b|sie zahlen|du zahlst|bezahl|abbuchung|"
+    r"fällig|ratenzahlung|lieferadresse|rechnungsadresse|kontonummer)",
     re.IGNORECASE,
 )
 _LABEL_ONLY = re.compile(
@@ -112,7 +115,29 @@ _QTY = re.compile(
 _ORDER_NO = re.compile(
     r"(?:bestell(?:ung)?(?:nummer|[\s-]*nr\.?)|auftrags?(?:nummer|[\s-]*nr\.?)|"
     r"order\s*(?:number|no\.?|nr\.?|id|#)|rechnungs(?:nummer|[\s-]*nr\.?)|"
-    r"bestellung)\s*[:#]?\s*(?P<no>[A-Z0-9][A-Z0-9\-/]{4,30})",
+    r"bestellung)\s*[:#]?\s*(?P<no>(?=[A-Z0-9\-/]{0,30}\d)[A-Z0-9][A-Z0-9\-/]{4,30})\b",
+    re.IGNORECASE,
+)
+
+
+# Personal pronouns only show up in prose, practically never in product names.
+_PROSE = re.compile(
+    r"\b(sie|du|dein\w*|ihr|ihre\w*|wir|uns|euch|mein\w*|hallo|danke)\b", re.IGNORECASE
+)
+
+# Mails from payment services describe a purchase at another shop.
+PAYMENT_SENDER = re.compile(
+    r"paypal|klarna|ratepay|afterpay|riverty|billpay|amazonpay|stripe|sumup",
+    re.IGNORECASE,
+)
+_SHOP_IN_SUBJECT = re.compile(
+    r"(?:einkauf|bestellung|zahlung|kauf|purchase|order)\s+(?:bei|von|at|from)\s+"
+    r"(?P<shop>.+?)(?:\s+[–—-]\s+|\s*[|:]|$)",
+    re.IGNORECASE,
+)
+# Senders that only send advertising.
+PROMO_SENDER = re.compile(
+    r"promo|newsletter|marketing|news@|angebot|deals|werbung|offers|mailing",
     re.IGNORECASE,
 )
 
@@ -149,6 +174,7 @@ class PurchaseMail:
     attachments: list[Attachment] = field(default_factory=list)
     method: str = "none"
     text: str = ""
+    payment_provider: bool = False
 
 
 # --------------------------------------------------------------------------
@@ -158,14 +184,42 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
 
+_EMAIL = re.compile(r"[\w.+%-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _address_in(value: str) -> str:
+    """Best-effort e-mail address from a (possibly malformed) From header."""
+    _, address = parseaddr(value)
+    if "@" not in address:
+        found = _EMAIL.findall(value)
+        address = found[-1] if found else ""
+    return address.lower()
+
+
+def _sender(msg: EmailMessage) -> tuple[str, str]:
+    raw = str(msg.get("From", ""))
+    try:
+        for addr in msg["From"].addresses:
+            if addr.domain:
+                return addr.display_name, addr.addr_spec.lower()
+    except (AttributeError, TypeError, IndexError):
+        pass
+    name, address = parseaddr(raw)
+    return name, _address_in(raw) if "@" not in address else address.lower()
+
+
 def is_purchase_candidate(
     subject: str,
+    sender: str = "",
     include: tuple[str, ...] | list[str] = DEFAULT_INCLUDE_KEYWORDS,
     exclude: tuple[str, ...] | list[str] = DEFAULT_EXCLUDE_KEYWORDS,
 ) -> bool:
     """Cheap pre-filter on the subject so only relevant mails are downloaded."""
     subj = _norm(subject).lower()
     if not subj:
+        return False
+    address = _address_in(sender)
+    if PROMO_SENDER.search(address.split("@", 1)[0]):
         return False
     if any(word and word.lower() in subj for word in exclude):
         return False
@@ -176,10 +230,11 @@ def shop_from_sender(name: str, address: str) -> str | None:
     name = _norm(name).strip("\"'")
     generic = re.compile(
         r"\b(no-?reply|noreply|kundenservice|customer service|service|team|"
-        r"info|bestellung(en)?|versand|shop)\b",
+        r"info|bestellung(en)?|versand|shop|dein|deine|ihr|ihre|das|"
+        r"promotion|newsletter|news)\b",
         re.IGNORECASE,
     )
-    cleaned = _norm(generic.sub("", name)).strip(" -|:,")
+    cleaned = _norm(generic.sub("", name)).strip(" -|:,{}()[]")
     if cleaned and "@" not in cleaned:
         return cleaned
     domain = address.rsplit("@", 1)[-1].lower() if "@" in address else ""
@@ -421,6 +476,13 @@ def _looks_like_name(text: str) -> bool:
         return False
     if len(text.split()) > 18:  # long sentences are prose, not products
         return False
+    if text.endswith(("?", "!")) or re.search(r"[•*]{2,}|x{4,}", text):
+        return False
+    if _PROSE.search(text):
+        return False
+    words = text.split()
+    if len(words) == 1 and len(text) < 8 and not re.search(r"\d", text):
+        return False  # "UVP", "Unter", "Farbe" …
     if re.fullmatch(r"[\d\s.,:/x×-]+", text):
         return False
     return True
@@ -554,7 +616,7 @@ def _parse_date(value: Any) -> date | None:
 def parse_message(raw: bytes) -> PurchaseMail:
     msg = email.message_from_bytes(raw, policy=policy.default)
     subject = _norm(str(msg.get("Subject", "")))
-    sender_name, sender_address = parseaddr(str(msg.get("From", "")))
+    sender_name, sender_address = _sender(msg)
     try:
         sent = parsedate_to_datetime(str(msg.get("Date"))).date() if msg.get("Date") else None
     except (TypeError, ValueError):
@@ -573,6 +635,18 @@ def parse_message(raw: bytes) -> PurchaseMail:
 
     rows = html_to_rows(html) if html else text_to_rows(text)
     result.text = "\n".join(" | ".join(r) for r in rows)[:20000]
+
+    if PAYMENT_SENDER.search(sender_address.rsplit("@", 1)[-1]):
+        # PayPal, Klarna & Co.: the shop is named in the subject, the product
+        # list (if any) is unreliable – keep only shop, date and amount.
+        result.payment_provider = True
+        match = _SHOP_IN_SUBJECT.search(subject)
+        if match:
+            result.shop = match.group("shop").strip(" .")
+        total = parse_rows(rows)[1]
+        amounts = [p for p, _ in find_prices(result.text)]
+        result.total = total or (max(amounts) if amounts else None)
+        return result
 
     order = _ORDER_NO.search(f"{subject}\n{result.text}")
     if order:

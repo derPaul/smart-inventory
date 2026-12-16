@@ -106,3 +106,70 @@ def test_shop_from_sender():
     assert shop_from_sender("Amazon.de", "auto-confirm@amazon.de") == "Amazon.de"
     assert shop_from_sender("", "noreply@mediamarkt.de") == "Mediamarkt"
     assert shop_from_sender("noreply", "x@shop.example.com") == "Example"
+
+
+def _raw(subject, sender, html):
+    return (
+        f"From: {sender}\r\nSubject: {subject}\r\nMessage-ID: <t@x>\r\n"
+        "Date: Wed, 11 Nov 2026 10:00:00 +0100\r\nMIME-Version: 1.0\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n\r\n" + html
+    ).encode()
+
+
+def test_order_number_needs_a_digit():
+    mail = parse_message(_raw(
+        "Deine Bestellung wurde versandt", "Shop <a@shop.de>",
+        "<p>Deine Bestellung wurde versandt. Bestellung jetzt verfolgen.</p>",
+    ))
+    assert mail.order_number is None
+    mail = parse_message(_raw(
+        "Bestellung #GMK25446", "Shop <a@shop.de>", "<p>Bestellung #GMK25446</p>"
+    ))
+    assert mail.order_number == "GMK25446"
+
+
+def test_payment_provider_mail():
+    mail = parse_message(_raw(
+        "Ihr Einkauf bei Miele Vertriebsgesellschaft Deutschland KG – Sie bezahlen in 30 Tagen",
+        "service@paypal.de <service@paypal.de>",
+        "<table><tr><td>Max Mustermann, Sie zahlen EUR in 30 Tagen.</td><td>99,90 €</td></tr>"
+        "<tr><td>Wie geht's weiter?</td><td>99,90 €</td></tr></table>",
+    ))
+    assert mail.payment_provider
+    assert mail.items == []
+    assert mail.shop == "Miele Vertriebsgesellschaft Deutschland KG"
+    assert mail.total == 99.9
+
+
+def test_junk_rows_are_not_items():
+    html = (
+        "<table>"
+        "<tr><td>Sie zahlen EUR am 11. Dezember 2026</td><td>99,90 €</td></tr>"
+        "<tr><td>Verwendungszweck</td><td>77,80 €</td></tr>"
+        "<tr><td>Wird nicht auf dem Ladenbeleg angezeigt</td><td>77,80 €</td></tr>"
+        "<tr><td>Visa •••• 3959</td><td>25,95 €</td></tr>"
+        "<tr><td>UVP</td><td>399,80 €</td></tr>"
+        "<tr><td>Unter</td><td>10,00 €</td></tr>"
+        "<tr><td>Spare bei deinem Lieblingsessen 15 %</td><td>15,00 €</td></tr>"
+        "<tr><td>Philips Hue Flux Gradient Outdoor Lightstrip 5m</td><td>229,95 €</td></tr>"
+        "</table>"
+    )
+    mail = parse_message(_raw("Ihre Rechnung", "Shop <a@shop.de>", html))
+    assert [i.name for i in mail.items] == ["Philips Hue Flux Gradient Outdoor Lightstrip 5m"]
+
+
+def test_promo_senders_are_skipped():
+    assert not is_purchase_candidate(
+        "Wichtig: Monatsabrechnung wird bald zu Kauf auf Rechnung",
+        "Amazon.de <promotion5@amazon.de>",
+    )
+    assert is_purchase_candidate(
+        "Ihre Amazon.de Bestellung", "Amazon.de <bestellbestaetigung@amazon.de>"
+    )
+
+
+def test_shop_name_cleanup():
+    assert shop_from_sender("Dein tink Team", "service@tink.de") == "tink"
+    assert shop_from_sender(
+        "Telekom Deutschland GmbH {NoReply}", "rechnungonline@telekom.de"
+    ) == "Telekom Deutschland GmbH"

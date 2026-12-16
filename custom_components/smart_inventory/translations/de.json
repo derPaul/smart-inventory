@@ -317,6 +317,10 @@
         "full_rescan": {
           "name": "Komplett neu durchsuchen",
           "description": "Sucht erneut im gesamten Rückblick-Zeitraum. Bereits verarbeitete Mails werden übersprungen."
+        },
+        "forget_processed": {
+          "name": "Verarbeitete Mails vergessen",
+          "description": "Wertet auch bereits verarbeitete Mails erneut aus (z. B. nach verbesserten Regeln). Vorher unbestätigte E-Mail-Artikel verwerfen, sonst können Duplikate entstehen."
         }
       }
     }

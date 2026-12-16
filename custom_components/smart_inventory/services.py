@@ -118,7 +118,9 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def scan_email(call: ServiceCall) -> ServiceResponse:
         manager = get_manager(hass)
-        if call.data["full_rescan"]:
+        if call.data["forget_processed"]:
+            await hass.async_add_executor_job(manager.db.clear_mail_log)
+        if call.data["full_rescan"] or call.data["forget_processed"]:
             await hass.async_add_executor_job(manager.db.reset_mail_state, None)
         return await manager.importer.async_scan()
 
@@ -126,6 +128,11 @@ def async_register_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_SCAN_EMAIL,
         scan_email,
-        vol.Schema({vol.Optional("full_rescan", default=False): cv.boolean}),
+        vol.Schema(
+            {
+                vol.Optional("full_rescan", default=False): cv.boolean,
+                vol.Optional("forget_processed", default=False): cv.boolean,
+            }
+        ),
         SupportsResponse.OPTIONAL,
     )

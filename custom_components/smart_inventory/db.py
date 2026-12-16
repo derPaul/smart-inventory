@@ -499,3 +499,9 @@ class InventoryDB:
                 (source, escaped + "%"),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def clear_mail_log(self) -> None:
+        """Forget which mails were processed, so they are evaluated again."""
+        with self._lock:
+            self.conn.execute("DELETE FROM mail_log")
+            self.conn.commit()

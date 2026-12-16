@@ -197,7 +197,9 @@ class MailImporter:
                         uidvalidity=states[folder][0],
                         last_uid=states[folder][1],
                         since=since,
-                        is_candidate=lambda subj: is_purchase_candidate(subj, include, exclude),
+                        is_candidate=lambda subj, sender: is_purchase_candidate(
+                            subj, sender, include=include, exclude=exclude
+                        ),
                     )
                     for folder in folders
                 }
@@ -302,7 +304,7 @@ class MailImporter:
     async def _placeholder_wanted(self, mail: PurchaseMail, prefix: str | None) -> bool:
         if not self._options.get(CONF_CREATE_PLACEHOLDER, DEFAULT_CREATE_PLACEHOLDER):
             return False
-        if SHIPPING_SUBJECT.search(mail.subject):
+        if SHIPPING_SUBJECT.search(mail.subject) and not mail.payment_provider:
             return False
         if not _PURCHASE_HINT.search(f"{mail.subject}\n{mail.text[:3000]}"):
             return False

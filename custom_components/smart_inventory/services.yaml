@@ -192,3 +192,8 @@ scan_email:
       default: false
       selector:
         boolean:
+    forget_processed:
+      default: false
+      advanced: true
+      selector:
+        boolean:

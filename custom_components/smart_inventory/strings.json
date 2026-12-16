@@ -317,6 +317,10 @@
         "full_rescan": {
           "name": "Full rescan",
           "description": "Searches the whole look-back period again. Already processed mails are skipped."
+        },
+        "forget_processed": {
+          "name": "Forget processed mails",
+          "description": "Evaluates already processed mails again (e.g. after improved rules). Discard unconfirmed e-mail items first to avoid duplicates."
         }
       }
     }
