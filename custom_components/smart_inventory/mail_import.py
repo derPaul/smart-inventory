@@ -36,7 +36,13 @@ from .const import (
     SUBENTRY_MAIL,
 )
 from .db import DuplicateItem, InventoryError
-from .mail_fetch import MailAuthError, MailConnectionError, connect, fetch_folder
+from .mail_fetch import (
+    MailAuthError,
+    MailConnectionError,
+    connect,
+    fetch_folder,
+    search_messages,
+)
 from .mail_llm import async_extract_with_ollama
 from .mail_parser import (
     DEFAULT_BLOCKED_SENDERS,
@@ -179,6 +185,55 @@ class MailImporter:
                 self._notify({**summary, "new_items": self._chain_new_items})
             self._chain_new_items = 0
         return summary
+
+    async def async_debug(self, query: str, limit: int = 3) -> list[dict[str, Any]]:
+        """Find mails containing query and show how they are parsed (read-only)."""
+        out: list[dict[str, Any]] = []
+        for account in self.accounts:
+            data = account.data
+            folders = split_list(data.get(CONF_FOLDERS)) or ["INBOX"]
+
+            def _search(data=data, folders=folders) -> list[tuple[str, bytes]]:
+                conn = connect(
+                    data[CONF_HOST], int(data[CONF_PORT]), data[CONF_USERNAME], data[CONF_PASSWORD]
+                )
+                try:
+                    return [
+                        (folder, raw)
+                        for folder in folders
+                        for _uid, raw in search_messages(conn, folder, query, limit)
+                    ]
+                finally:
+                    try:
+                        conn.logout()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+            try:
+                found = await self.hass.async_add_executor_job(_search)
+            except MailConnectionError as err:
+                out.append({"account": account.title, "error": str(err)})
+                continue
+            for folder, raw in found:
+                mail = await self.hass.async_add_executor_job(parse_message, raw)
+                out.append(
+                    {
+                        "account": account.title,
+                        "folder": folder,
+                        "subject": mail.subject,
+                        "sender": mail.sender_address,
+                        "date": mail.date.isoformat() if mail.date else None,
+                        "method": mail.method,
+                        "order_number": mail.order_number,
+                        "total": mail.total,
+                        "items": [
+                            {"name": i.name, "price": i.price, "quantity": i.quantity}
+                            for i in mail.items
+                        ],
+                        "rows": mail.text,
+                    }
+                )
+        return out
 
     async def _scan_account(self, account: ConfigSubentry) -> dict[str, Any]:
         data = account.data

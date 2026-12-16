@@ -168,3 +168,21 @@ def fetch_folder(
                 result.messages.append((uid, part[1]))
                 break
     return result
+
+
+def search_messages(
+    conn: imaplib.IMAP4_SSL, folder: str, text: str, limit: int = 5
+) -> list[tuple[int, bytes]]:
+    """Newest messages of a folder containing text (for diagnostics; read-only)."""
+    typ, _ = conn.select(_quote(folder), readonly=True)
+    if typ != "OK":
+        return []
+    typ, data = conn.uid("SEARCH", None, "TEXT", _quote(text))
+    if typ != "OK":
+        raise MailConnectionError(f"SEARCH failed: {data!r}")
+    found = []
+    for uid in _uids(data)[-limit:]:
+        typ, part = conn.uid("FETCH", str(uid), "(BODY.PEEK[])")
+        if typ == "OK" and part and isinstance(part[0], tuple):
+            found.append((uid, part[0][1]))
+    return found

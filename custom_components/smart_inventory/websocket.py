@@ -202,6 +202,23 @@ async def ws_resolve_duplicates(hass, connection, msg):
     connection.send_result(msg["id"], {"count": count})
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/mail_debug",
+        vol.Required("query"): vol.All(str, vol.Length(min=3, max=200)),
+        vol.Optional("limit", default=3): vol.All(int, vol.Range(min=1, max=10)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_handle_errors
+async def ws_mail_debug(hass, connection, msg):
+    """Diagnostics: how are the mails containing a text parsed?"""
+    importer = get_manager(hass).importer
+    result = await importer.async_debug(msg["query"], msg["limit"]) if importer else []
+    connection.send_result(msg["id"], {"mails": result})
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/scan_email"})
 @websocket_api.async_response
 @_handle_errors
@@ -242,5 +259,6 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_mail_status,
         ws_bulk,
         ws_resolve_duplicates,
+        ws_mail_debug,
     ):
         websocket_api.async_register_command(hass, handler)

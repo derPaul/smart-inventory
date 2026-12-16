@@ -540,3 +540,19 @@ async def test_imported_items_carry_order_number(hass: HomeAssistant, tmp_path):
     entry = await _setup(hass, tmp_path, [_account()])
     await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
     assert [i["order_number"] for i in await entry.runtime_data.async_list()] == ["12345"]
+
+
+async def test_mail_debug(hass: HomeAssistant, tmp_path, hass_ws_client):
+    FakeIMAP.mailboxes["INBOX"] = {
+        1: _mail("Ihre Bestellung bei MyShop", "MyShop <order@myshop.de>",
+                 "Bestellung 12345\r\n\r\n1 x Akku-Staubsauger X5    249,00 EUR", "d1@x"),
+        2: _mail("Hallo", "Freund <a@b.de>", "Privat", "d2@x"),
+    }
+    await _setup(hass, tmp_path, [_account()])
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": f"{DOMAIN}/mail_debug", "query": "12345"})
+    mails = (await client.receive_json())["result"]["mails"]
+    assert len(mails) == 1
+    assert mails[0]["order_number"] == "12345"
+    assert mails[0]["items"][0]["name"] == "Akku-Staubsauger X5"
+    assert "Akku-Staubsauger" in mails[0]["rows"]

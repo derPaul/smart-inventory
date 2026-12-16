@@ -36,7 +36,10 @@ class FakeIMAP:
     def uid(self, command, *args):
         box = self.mailboxes[self._folder]
         if command == "SEARCH":
-            if args[1] == "UID":
+            if args[1] == "TEXT":
+                needle = args[2].strip('"').encode()
+                uids = [u for u, raw in box.items() if needle in raw]
+            elif args[1] == "UID":
                 start = int(args[2].split(":")[0])
                 uids = [u for u in box if u >= start] or [max(box)]
             else:
