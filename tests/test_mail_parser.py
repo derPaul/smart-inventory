@@ -351,6 +351,51 @@ def test_amazon_2022_seller_row_price_and_ads():
     assert mail.order_number == "304-3118565-8196315"
 
 
+def test_amazon_split_order_keeps_both_items():
+    from custom_components.smart_inventory.mail_parser import parse_message
+
+    def order(no, size, price):
+        return (
+            f"<p>Bestellnummer #{no}</p><p>Aufgegeben am 30. Oktober 2022</p>"
+            f"<table><tr><td>Endbetrag inkl. USt.:</td><td>EUR {price},00</td></tr></table>"
+            f"<p>CASH-MERE.CH Kaschmir Yogahose (Schwarz, {size})</p>"
+            "<p>Zustand: Neu</p><p>Verkauft von: CASH-MERE</p>"
+            f"<table><tr><td>Versand durch Amazon</td><td>EUR {price},00</td></tr></table>"
+        )
+
+    mail = parse_message(_amazon(
+        'Ihre Amazon.de Bestellung von "CASH-MERE.CH Kaschmir..." und 1 andere(r) Artikel.',
+        "<p>Bestellbestätigung Bestellung # 304-3118565-8196315</p>"
+        + order("304-3118565-8196315", "M", 150)
+        + order("304-1898156-0274717", "L", 155)
+        + "<p>Weiter einkaufen</p><p>2022 Apple MacBook Air Laptop mit M2...</p>"
+        "<p>1.577,98 €</p>",
+    ))
+    assert [(i.name, i.price) for i in mail.items] == [
+        ("CASH-MERE.CH Kaschmir Yogahose (Schwarz, M)", 150.0),
+        ("CASH-MERE.CH Kaschmir Yogahose (Schwarz, L)", 155.0),
+    ]
+
+
+def test_rows_after_grand_total_are_ads():
+    items, total = parse_rows([
+        ["Akku-Staubsauger X5", "249,00 €"],
+        ["Gesamtbetrag", "249,00 €"],
+        ["Fernseher OLED 55 Zoll", "1.299,00 €"],
+    ])
+    assert [i.name for i in items] == ["Akku-Staubsauger X5"]
+    assert total == 249.0
+
+
+def test_paid_amount_beats_subtotal():
+    _, total = parse_rows([
+        ["Zwischensumme:", "EUR 33,61"],
+        ["Gutschein eingelöst:", "-EUR 15,32"],
+        ["Endbetrag inkl. USt.:", "EUR 23,67"],
+    ])
+    assert total == 23.67
+
+
 def test_amazon_2020_only_ads_falls_back_to_nothing():
     from custom_components.smart_inventory.mail_parser import parse_message
 

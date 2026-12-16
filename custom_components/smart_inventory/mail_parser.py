@@ -702,11 +702,26 @@ def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
     total: float | None = None
     pending_name: str | None = None
     pending_qty: int | None = None
+    grand: list[float] = []
+    # After a grand total, product rows are advertising – unless a new order
+    # section starts (Amazon splits one checkout into several orders).
+    closed = False
+    section_start = 0  # len(items) when the current order section began
     for cells in rows:
         text = " ".join(cells)
         if _RECOMMENDATIONS.search(text):
             break
         prices = [p for p, _ in find_prices(text)]
+        if not closed and not prices and _ORDER_NO.search(text):
+            section_start = len(items)
+        if closed:
+            if _ORDER_NO.search(text) and not prices:
+                closed = False
+                section_start = len(items)
+                pending_name = pending_qty = None
+            elif prices and _GRAND_TOTAL.search(text) and _NON_ITEM.search(text):
+                grand.append(max(prices))
+            continue
         if _ITEM_META.match(text):
             quantity = _quantity(text)
             if quantity and pending_name:
@@ -721,8 +736,11 @@ def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
         if _NON_ITEM.search(text):
             if prices and re.search(r"gesamt|summe|total|betrag", text, re.IGNORECASE):
                 total = max(prices) if total is None else max(total, max(prices))
-                if items and _GRAND_TOTAL.search(text):
-                    break
+                if _GRAND_TOTAL.search(text):
+                    grand.append(max(prices))
+                    if len(items) > section_start:
+                        closed = True
+                        pending_name = pending_qty = None
             # a "Menge: 2" style row is fine, a totals row resets the context
             if not prices:
                 pending_name = None
@@ -751,6 +769,9 @@ def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
             pending_qty = quantity
         if len(items) >= MAX_ITEMS:
             break
+    if grand:
+        # the amount actually paid beats subtotals before vouchers
+        total = max(grand)
     return _dedupe(items), total
 
 
