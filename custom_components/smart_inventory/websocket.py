@@ -166,13 +166,16 @@ async def ws_manual_delete(hass, connection, msg):
         vol.Optional("area_id"): str,
         vol.Optional("status"): vol.In(STATUSES),
         vol.Optional("search"): str,
+        vol.Optional("ids"): [str],
     }
 )
 @websocket_api.async_response
 @_handle_errors
 async def ws_bulk(hass, connection, msg):
-    """Apply an action to all items matching the panel's current filters."""
+    """Apply an action to all items matching the panel's filters (and ids)."""
     filters = {k: msg[k] for k in ("category", "area_id", "status", "search") if msg.get(k)}
+    if "ids" in msg:
+        filters["ids"] = msg["ids"]
     if msg["action"] == "delete" and filters.get("status") != "pending":
         # Safety net: bulk delete only works on unconfirmed items.
         connection.send_error(msg["id"], "invalid", "Bulk delete requires status pending")

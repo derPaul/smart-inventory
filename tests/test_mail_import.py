@@ -475,3 +475,17 @@ async def test_repeated_product_from_same_shop_is_suggested_once(hass: HomeAssis
     entry = await _setup(hass, tmp_path, [_account()])
     await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
     assert len(await entry.runtime_data.async_list()) == 1
+
+
+async def test_bulk_delete_by_ids(hass: HomeAssistant, tmp_path, hass_ws_client):
+    entry = await _setup(hass, tmp_path, [_account()])
+    await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
+    items = await entry.runtime_data.async_list()
+    keep, drop = items[0], items[1:]
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": f"{DOMAIN}/bulk", "action": "delete", "status": "pending",
+         "ids": [i["id"] for i in drop] + ["unknown"]}
+    )
+    assert (await client.receive_json())["result"]["count"] == len(drop)
+    assert [i["id"] for i in await entry.runtime_data.async_list()] == [keep["id"]]
