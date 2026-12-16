@@ -17,13 +17,15 @@ und Sensoren für den Gesamtwert (z. B. für die Hausratversicherung).
 | **Ort im Haus** | Raum = Home-Assistant-Bereich (Area) + genauer Ort („Regal links, 2. Fach“) |
 | **Kaufwert** | Kaufpreis, Kaufdatum, Händler, Garantie bis |
 | **Zeitwert** | wird linear abgeschrieben (Nutzungsdauer pro Artikel oder global) oder manuell überschrieben |
+| **Menge** | Anzahl gleicher Stücke; Kaufwert gilt pro Stück |
 | **Status** | `active`, `pending` (automatisch erkannt, noch zu prüfen), `disposed` (ausgemustert) |
 
 * **Panel „Inventar“** in der Seitenleiste: Suche, Filter nach Kategorie/Raum/Status,
   Anlegen/Bearbeiten/Löschen, Anleitungen hochladen und öffnen.
 * **Sensoren**: Anzahl Artikel, Kaufwert gesamt, Zeitwert gesamt, zu prüfende Artikel.
+* **E-Mail-Import** aus Gmail, WEB.DE, GMX oder jedem IMAP-Postfach, lokal ausgewertet (siehe unten).
 * **Services** (für Automationen/Skripte): `smart_inventory.add_item`, `update_item`,
-  `remove_item`, `add_manual` – `add_item` liefert die neue `item_id` als Response zurück.
+  `remove_item`, `add_manual`, `scan_email`. `add_item` liefert die neue `item_id` als Response zurück.
 * **Event** `smart_inventory_changed` bei jeder Änderung.
 
 ## Datenhaltung
@@ -64,21 +66,54 @@ data:
 response_variable: result   # result.item_id
 ```
 
-## Roadmap: Automatischer Import aus E-Mails
+## Automatischer Import aus E-Mails
 
-Die Datenstruktur ist dafür bereits vorbereitet:
+Smart Inventory durchsucht deine Postfächer per IMAP nach Bestellbestätigungen und
+Rechnungen und legt erkannte Artikel mit Status **„Zu prüfen“** an. Im Panel bestätigst du
+sie mit einem Klick, bearbeitest sie oder verwirfst sie.
 
-* `source` / `source_ref` – Herkunft eines Artikels (z. B. `email` + Message-ID). Die Kombination
-  ist eindeutig, dieselbe Bestellmail erzeugt also nie doppelte Einträge.
-* Status `pending` – automatisch erkannte Artikel landen in „Zu prüfen“ und werden im Panel
-  mit einem Klick bestätigt.
+**Datenschutz:** Die Auswertung läuft **vollständig lokal** auf dem Home-Assistant-Gerät.
+Postfächer werden nur lesend geöffnet: Mails werden weder als gelesen markiert noch
+verschoben oder gelöscht. Heruntergeladen werden nur Mails, deren Betreff zu den
+Stichwörtern passt.
 
-Geplanter Ablauf für den nächsten Schritt:
-1. IMAP-Postfach (oder die HA-IMAP-Integration) periodisch nach Bestellbestätigungen /
-   Rechnungen durchsuchen (Absender-/Betreff-Filter, z. B. Amazon, MediaMarkt, Otto …).
-2. Artikel, Preis, Datum, Händler per Parser bzw. LLM (z. B. HA `ai_task`) extrahieren.
-3. Über `smart_inventory.add_item` mit `status: pending`, `source: email`,
-   `source_ref: <Message-ID>` eintragen; Rechnungs-PDF als Dokument anhängen.
+### Konto einrichten
+*Einstellungen → Geräte & Dienste → Smart Inventory → „E-Mail-Konto hinzufügen“*
+
+| Anbieter | Vorbereitung |
+|----------|--------------|
+| **Gmail** | 2-Schritt-Bestätigung aktivieren, unter <https://myaccount.google.com/apppasswords> ein App-Passwort erzeugen und dieses statt des normalen Passworts eintragen. Für archivierte Mails als Ordner `INBOX, [Gmail]/Alle Nachrichten` eintragen. |
+| **WEB.DE / GMX** | Im Webmail unter *Einstellungen → POP3/IMAP Abruf* den Zugriff per IMAP erlauben. Dann E-Mail-Adresse + normales Passwort. |
+| Andere | Beliebiger IMAP-Server (SSL, Port 993). |
+
+### So wird ausgewertet
+1. **Vorfilter** auf den Betreff (Stichwörter wie „Bestellung“, „Rechnung“ …; Ausschlüsse
+   wie „Storno“, „Rücksendung“), beides in den Optionen anpassbar.
+2. **Strukturierte Shop-Daten** (schema.org/JSON-LD), wenn der Shop sie mitschickt: exakte
+   Artikel, Preise, Marken.
+3. **Regeln/Heuristik** für HTML-Tabellen und Text-Mails: Zeilen mit Artikelname, Menge und
+   Preis; Summen-, Versand- und Steuerzeilen werden ignoriert.
+4. Wird nichts erkannt, aber es ist eine Bestellung, wird optional ein Platzhalter
+   „Einkauf bei …“ mit dem Gesamtbetrag angelegt.
+
+Zusätzlich übernommen: Händler, Kaufdatum, Bestellnummer, Menge und **PDF-Rechnungen**
+(werden als Dokument am Artikel gespeichert).
+
+**Keine Duplikate:** Jede Mail wird nur einmal ausgewertet (auch wenn sie in zwei Konten
+liegt), und dieselbe Bestellung erzeugt keine doppelten Artikel, z. B. aus Bestell- und
+Versandbestätigung. Verworfene Artikel kommen nicht wieder.
+
+**Abruf:** standardmäßig stündlich (einstellbar, 0 = nur manuell), über den Button
+„✉ E-Mails prüfen“ im Panel oder die Aktion `smart_inventory.scan_email`. Beim ersten
+Abruf wird 90 Tage zurückgesucht (einstellbar). „Protokoll“ im Panel zeigt, welche Mails
+wie ausgewertet wurden.
+
+### Optional: KI-Auswertung im Heimnetz (Ollama)
+Die Regeln funktionieren ohne KI. Wer einen Rechner mit [Ollama](https://ollama.com) im
+Heimnetz hat (ein Raspberry Pi ist dafür zu schwach), kann in den Optionen dessen Adresse
+eintragen, z. B. `http://192.168.1.50:11434`, Modell z. B. `qwen2.5:7b`. Dann werden Mails
+ohne strukturierte Shop-Daten zusätzlich vom Modell ausgewertet. Die Daten bleiben im
+eigenen Netz. Ist der Server nicht erreichbar, greifen automatisch wieder die Regeln.
 
 ## Entwicklung
 

@@ -40,6 +40,7 @@ class InventoryManager:
         self.entry = entry
         self.db = InventoryDB(hass.config.path(DB_FILENAME))
         self.manuals_path = Path(hass.config.path(MANUALS_DIR))
+        self.importer = None  # MailImporter, set up in __init__
 
     # -- lifecycle ---------------------------------------------------------
     async def async_setup(self) -> None:
@@ -188,7 +189,8 @@ class InventoryManager:
         purchase = 0.0
         current = 0.0
         for item in items:
-            purchase += float(item.get("purchase_price") or 0)
+            qty = int(item.get("quantity") or 1)
+            purchase += float(item.get("purchase_price") or 0) * qty
             current += (
                 compute_current_value(
                     item,
@@ -197,7 +199,7 @@ class InventoryManager:
                     today=today,
                 )
                 or 0
-            )
+            ) * qty
         return {
             "count": len(items),
             "purchase_total": round(purchase, 2),

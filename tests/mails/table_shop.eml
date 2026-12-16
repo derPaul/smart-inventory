@@ -1,0 +1,39 @@
+From: Elektromarkt Online <bestellung@elektromarkt-online.de>
+Subject: =?utf-8?q?Bestellbest=C3=A4tigung_Nr=2E_A-99887766?=
+Date: Tue, 01 Dec 2026 08:00:00 +0100
+Message-ID: <abc123@elektromarkt-online.de>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="XX"
+
+--XX
+Content-Type: multipart/alternative; boundary="YY"
+
+--YY
+Content-Type: text/plain; charset=utf-8
+
+Plain fallback
+--YY
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><table width=3D"600"><tr><td>
+<h1>Vielen Dank f=C3=BCr Ihre Bestellung, Paul!</h1>
+<p>Bestellnummer: A-99887766</p>
+<table>
+<tr><th>Artikel</th><th>Menge</th><th>Einzelpreis</th><th>Gesamt</th></tr>
+<tr><td><b>LG OLED55C47LA</b><br>55 Zoll, Schwarz<br>Art.-Nr. 2953001</td><td>1</td><td>1.299,00&nbsp;&euro;</td><td>1.299,00&nbsp;&euro;</td></tr>
+<tr><td>HDMI-Kabel 2m</td><td>2</td><td>9,99 &euro;</td><td>19,98 &euro;</td></tr>
+<tr><td>Heizungssteuerung Smart Thermostat</td><td>1</td><td>59,00 &euro;</td><td>59,00 &euro;</td></tr>
+<tr><td colspan=3D"3">Zwischensumme</td><td>1.377,98 &euro;</td></tr>
+<tr><td colspan=3D"3">Versandkosten</td><td>0,00 &euro;</td></tr>
+<tr><td colspan=3D"3"><b>Gesamtsumme</b> inkl. MwSt.</td><td>1.377,98 &euro;</td></tr>
+</table>
+</td></tr></table></body></html>
+--YY--
+--XX
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="Rechnung_A-99887766.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJcfsj6IKMSAwIG9iago8PD4+CmVuZG9iagp0cmFpbGVyCjw8Pj4KJSVFT0YK
+--XX--

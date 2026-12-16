@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import logging
 from pathlib import Path
 
@@ -9,12 +10,22 @@ from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, PANEL_ICON, PANEL_TITLE, PANEL_URL_PATH, STATIC_URL
+from .const import (
+    CONF_SCAN_INTERVAL,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    PANEL_ICON,
+    PANEL_TITLE,
+    PANEL_URL_PATH,
+    STATIC_URL,
+)
 from .http import async_register_views
+from .mail_import import MailImporter
 from .manager import InventoryManager
 from .services import async_register_services
 from .websocket import async_register_websocket
@@ -28,7 +39,8 @@ type InventoryConfigEntry = ConfigEntry[InventoryManager]
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 PANEL_JS = "smart-inventory-panel.js"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
+FIRST_SCAN_DELAY = 120  # seconds after start-up
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -62,7 +74,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: InventoryConfigEntry) ->
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
+    _async_setup_mail_import(hass, entry, manager)
     return True
+
+
+@callback
+def _async_setup_mail_import(
+    hass: HomeAssistant, entry: InventoryConfigEntry, manager: InventoryManager
+) -> None:
+    """Create the importer and schedule periodic mailbox scans."""
+    importer = MailImporter(hass, entry, manager)
+    manager.importer = importer
+
+    @callback
+    def _start_scan(_now=None) -> None:
+        if not importer.accounts or importer.scanning:
+            return
+        # Tracked by the entry, so it is cancelled automatically on unload.
+        entry.async_create_background_task(
+            hass, importer.async_scan(), "smart_inventory_mail_scan"
+        )
+
+    interval = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+    if interval > 0:
+        entry.async_on_unload(
+            async_track_time_interval(hass, _start_scan, timedelta(minutes=interval))
+        )
+        entry.async_on_unload(async_call_later(hass, FIRST_SCAN_DELAY, _start_scan))
 
 
 async def _async_reload(hass: HomeAssistant, entry: InventoryConfigEntry) -> None:

@@ -107,3 +107,40 @@ def test_compute_current_value(item, expected):
 def test_residual_floor():
     item = {"purchase_price": 500, "purchase_date": "2000-01-01"}
     assert compute_current_value(item, default_years=5, residual_percent=10) == 50.0
+
+
+def test_migration_adds_quantity(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT NOT NULL, manufacturer TEXT,"
+        " model TEXT, serial_number TEXT, manufacturer_url TEXT, category TEXT,"
+        " area_id TEXT, location TEXT, purchase_date TEXT, purchase_price REAL,"
+        " current_value REAL, depreciation_years REAL, warranty_until TEXT, shop TEXT,"
+        " notes TEXT, status TEXT NOT NULL DEFAULT 'active', source TEXT NOT NULL"
+        " DEFAULT 'manual', source_ref TEXT, created_at TEXT NOT NULL,"
+        " updated_at TEXT NOT NULL);"
+        "INSERT INTO items (id, name, created_at, updated_at) VALUES ('a', 'Alt', 'x', 'x');"
+        "PRAGMA user_version = 1;"
+    )
+    conn.close()
+    db = InventoryDB(path)
+    db.open()
+    assert db.get_item("a")["quantity"] == 1
+    assert db.add_item({"name": "Neu", "quantity": "3"})["quantity"] == 3
+    db.close()
+
+
+def test_mail_bookkeeping(db):
+    assert db.get_mail_state("acc", "INBOX") == (None, None)
+    db.set_mail_state("acc", "INBOX", 5, 100)
+    assert db.get_mail_state("acc", "INBOX") == (5, 100)
+    db.reset_mail_state("acc")
+    assert db.get_mail_state("acc", "INBOX") == (None, None)
+    assert not db.mail_seen("<m>")
+    db.log_mail("<m>", account_id="acc", subject="s", sender="x", mail_date=None,
+                result="none", item_count=0)
+    assert db.mail_seen("<m>")
+    assert db.mail_log()[0]["subject"] == "s"

@@ -13,7 +13,7 @@ import threading
 from typing import Any
 import uuid
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 ITEM_FIELDS: tuple[str, ...] = (
     "name",
@@ -24,6 +24,7 @@ ITEM_FIELDS: tuple[str, ...] = (
     "category",
     "area_id",
     "location",
+    "quantity",
     "purchase_date",
     "purchase_price",
     "current_value",
@@ -38,6 +39,7 @@ ITEM_FIELDS: tuple[str, ...] = (
 
 NUMERIC_FIELDS = {"purchase_price", "current_value", "depreciation_years"}
 DATE_FIELDS = {"purchase_date", "warranty_until"}
+INT_FIELDS = {"quantity"}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
@@ -50,6 +52,7 @@ CREATE TABLE IF NOT EXISTS items (
     category TEXT,
     area_id TEXT,
     location TEXT,
+    quantity INTEGER NOT NULL DEFAULT 1,
     purchase_date TEXT,
     purchase_price REAL,
     current_value REAL,
@@ -78,6 +81,27 @@ CREATE TABLE IF NOT EXISTS manuals (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_manuals_item ON manuals(item_id);
+
+CREATE TABLE IF NOT EXISTS mail_state (
+    account_id TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    uidvalidity INTEGER,
+    last_uid INTEGER,
+    last_scan TEXT,
+    PRIMARY KEY (account_id, folder)
+);
+
+CREATE TABLE IF NOT EXISTS mail_log (
+    message_key TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    subject TEXT,
+    sender TEXT,
+    mail_date TEXT,
+    result TEXT NOT NULL,
+    item_count INTEGER NOT NULL DEFAULT 0,
+    processed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mail_log_processed ON mail_log(processed_at);
 """
 
 
@@ -146,6 +170,8 @@ def _clean(data: dict[str, Any]) -> dict[str, Any]:
             value = value.strip()
         if value == "":
             value = None
+        if value is not None and key in INT_FIELDS:
+            value = max(1, int(float(str(value).replace(",", "."))))
         if value is not None and key in NUMERIC_FIELDS:
             value = float(str(value).replace(",", "."))
         if value is not None and key in DATE_FIELDS:
@@ -169,9 +195,18 @@ class InventoryDB:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(_SCHEMA)
+        self._migrate(conn)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
         self._conn = conn
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(items)")}
+        if "quantity" not in columns:
+            conn.execute(
+                "ALTER TABLE items ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1"
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -382,3 +417,74 @@ class InventoryDB:
             return self.conn.execute(
                 "SELECT COUNT(*) FROM items WHERE status = 'pending'"
             ).fetchone()[0]
+
+    # -- e-mail import bookkeeping ------------------------------------------
+    def get_mail_state(self, account_id: str, folder: str) -> tuple[int | None, int | None]:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT uidvalidity, last_uid FROM mail_state"
+                " WHERE account_id = ? AND folder = ?",
+                (account_id, folder),
+            ).fetchone()
+        return (row[0], row[1]) if row else (None, None)
+
+    def set_mail_state(
+        self, account_id: str, folder: str, uidvalidity: int | None, last_uid: int | None
+    ) -> None:
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO mail_state (account_id, folder, uidvalidity, last_uid,"
+                " last_scan) VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id, folder)"
+                " DO UPDATE SET uidvalidity = excluded.uidvalidity,"
+                " last_uid = excluded.last_uid, last_scan = excluded.last_scan",
+                (account_id, folder, uidvalidity, last_uid, _now()),
+            )
+            self.conn.commit()
+
+    def reset_mail_state(self, account_id: str | None = None) -> None:
+        """Forget scan positions so the next run looks back again."""
+        with self._lock:
+            if account_id:
+                self.conn.execute("DELETE FROM mail_state WHERE account_id = ?", (account_id,))
+            else:
+                self.conn.execute("DELETE FROM mail_state")
+            self.conn.commit()
+
+    def mail_seen(self, message_key: str) -> bool:
+        with self._lock:
+            return (
+                self.conn.execute(
+                    "SELECT 1 FROM mail_log WHERE message_key = ?", (message_key,)
+                ).fetchone()
+                is not None
+            )
+
+    def log_mail(
+        self,
+        message_key: str,
+        *,
+        account_id: str,
+        subject: str,
+        sender: str,
+        mail_date: str | None,
+        result: str,
+        item_count: int,
+    ) -> None:
+        with self._lock:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO mail_log (message_key, account_id, subject,"
+                " sender, mail_date, result, item_count, processed_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (message_key, account_id, subject, sender, mail_date, result,
+                 item_count, _now()),
+            )
+            self.conn.commit()
+
+    def mail_log(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT * FROM mail_log ORDER BY processed_at DESC, mail_date DESC"
+                " LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]

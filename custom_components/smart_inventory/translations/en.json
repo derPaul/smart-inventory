@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Smart Inventory",
-        "description": "Settings for current value calculation.",
+        "description": "Settings for current value calculation. Add e-mail accounts afterwards on the integration page.",
         "data": {
           "default_depreciation_years": "Default useful life (years)",
           "residual_percent": "Minimum residual value"
@@ -24,12 +24,84 @@
         "title": "Smart Inventory",
         "data": {
           "default_depreciation_years": "Default useful life (years)",
-          "residual_percent": "Minimum residual value"
+          "residual_percent": "Minimum residual value",
+          "scan_interval": "Check mail every",
+          "lookback_days": "Look-back on first scan",
+          "include_keywords": "Subject contains one of",
+          "exclude_keywords": "Subject contains none of",
+          "create_placeholder": "Create placeholder if no items are recognised",
+          "ollama_url": "Ollama server (optional)",
+          "ollama_model": "Ollama model"
         },
         "data_description": {
           "default_depreciation_years": "Used to calculate the current value when the item has no own value.",
-          "residual_percent": "The current value never drops below this share of the purchase price."
+          "residual_percent": "The current value never drops below this share of the purchase price.",
+          "scan_interval": "0 = manual only (panel button or action smart_inventory.scan_email).",
+          "lookback_days": "How far back the first scan of an account searches.",
+          "include_keywords": "Comma separated, case-insensitive. Only these mails are downloaded.",
+          "exclude_keywords": "Comma separated, e.g. cancellation or return mails.",
+          "create_placeholder": "For order mails without recognisable items an entry “Einkauf bei …” is created for review.",
+          "ollama_url": "Only for AI extraction in your local network, e.g. http://192.168.1.50:11434. Empty = rule-based only.",
+          "ollama_model": "Only used with an Ollama server."
         }
+      }
+    }
+  },
+  "config_subentries": {
+    "mail_account": {
+      "entry_type": "E-mail account",
+      "initiate_flow": {
+        "user": "Add e-mail account",
+        "reconfigure": "Change e-mail account"
+      },
+      "step": {
+        "user": {
+          "title": "Add e-mail account",
+          "description": "The mailbox is only read (IMAP, read-only). Mails are not marked as read or moved. Extraction runs locally.\n\n**Gmail:** enable 2-step verification and create an app password at myaccount.google.com/apppasswords. Use folder `[Gmail]/All Mail` for archived mails.\n\n**web.de / GMX:** allow IMAP access in the settings (“POP3/IMAP Abruf”).",
+          "data": {
+            "provider": "Provider",
+            "username": "E-mail address",
+            "password": "Password / app password",
+            "folders": "Folders"
+          },
+          "data_description": {
+            "folders": "Comma separated, e.g. INBOX, Orders"
+          }
+        },
+        "server": {
+          "title": "IMAP server",
+          "data": {
+            "host": "Host",
+            "port": "Port"
+          }
+        },
+        "reconfigure": {
+          "title": "Change e-mail account",
+          "data": {
+            "password": "New password (empty = unchanged)",
+            "folders": "Folders",
+            "host": "Host",
+            "port": "Port"
+          }
+        }
+      },
+      "error": {
+        "invalid_auth": "Login failed. Use an app password for Gmail; enable IMAP in the web.de settings.",
+        "cannot_connect": "Cannot connect to the server."
+      },
+      "abort": {
+        "already_configured": "This account is already configured.",
+        "reconfigure_successful": "Account updated."
+      }
+    }
+  },
+  "selector": {
+    "provider": {
+      "options": {
+        "gmail": "Gmail",
+        "webde": "WEB.DE",
+        "gmx": "GMX",
+        "other": "Other IMAP server"
       }
     }
   },
@@ -86,13 +158,17 @@
           "name": "Location",
           "description": "Exact spot, e.g. cupboard/shelf."
         },
+        "quantity": {
+          "name": "Quantity",
+          "description": "Number of identical pieces (price is per piece)."
+        },
         "purchase_date": {
           "name": "Purchase date",
           "description": "Purchase date"
         },
         "purchase_price": {
           "name": "Purchase price",
-          "description": "Purchase price"
+          "description": "Price per piece."
         },
         "current_value": {
           "name": "Current value (manual)",
@@ -168,13 +244,17 @@
           "name": "Location",
           "description": "Exact spot, e.g. cupboard/shelf."
         },
+        "quantity": {
+          "name": "Quantity",
+          "description": "Number of identical pieces (price is per piece)."
+        },
         "purchase_date": {
           "name": "Purchase date",
           "description": "Purchase date"
         },
         "purchase_price": {
           "name": "Purchase price",
-          "description": "Purchase price"
+          "description": "Price per piece."
         },
         "current_value": {
           "name": "Current value (manual)",
@@ -227,6 +307,16 @@
         "title": {
           "name": "Title",
           "description": "Title"
+        }
+      }
+    },
+    "scan_email": {
+      "name": "Scan e-mails for purchases",
+      "description": "Checks all configured mailboxes and adds detected purchases for review.",
+      "fields": {
+        "full_rescan": {
+          "name": "Full rescan",
+          "description": "Searches the whole look-back period again. Already processed mails are skipped."
         }
       }
     }

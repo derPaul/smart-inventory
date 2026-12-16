@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Smart Inventory",
-        "description": "Einstellungen für die Zeitwert-Berechnung.",
+        "description": "Einstellungen für die Zeitwert-Berechnung. E-Mail-Konten fügst du danach auf der Integrationsseite hinzu.",
         "data": {
           "default_depreciation_years": "Standard-Nutzungsdauer (Jahre)",
           "residual_percent": "Mindest-Restwert"
@@ -24,12 +24,84 @@
         "title": "Smart Inventory",
         "data": {
           "default_depreciation_years": "Standard-Nutzungsdauer (Jahre)",
-          "residual_percent": "Mindest-Restwert"
+          "residual_percent": "Mindest-Restwert",
+          "scan_interval": "E-Mail-Abruf alle",
+          "lookback_days": "Rückblick beim ersten Abruf",
+          "include_keywords": "Betreff enthält eines von",
+          "exclude_keywords": "Betreff enthält keines von",
+          "create_placeholder": "Platzhalter anlegen, wenn keine Artikel erkannt werden",
+          "ollama_url": "Ollama-Server (optional)",
+          "ollama_model": "Ollama-Modell"
         },
         "data_description": {
           "default_depreciation_years": "Wird für die Berechnung des Zeitwerts verwendet, wenn beim Artikel nichts angegeben ist.",
-          "residual_percent": "Der Zeitwert fällt nie unter diesen Anteil des Kaufpreises."
+          "residual_percent": "Der Zeitwert fällt nie unter diesen Anteil des Kaufpreises.",
+          "scan_interval": "0 = nur manuell (Button im Panel bzw. Aktion smart_inventory.scan_email).",
+          "lookback_days": "Wie weit beim ersten Abruf eines Kontos zurückgesucht wird.",
+          "include_keywords": "Kommagetrennt, Groß-/Kleinschreibung egal. Nur diese Mails werden heruntergeladen.",
+          "exclude_keywords": "Kommagetrennt, z. B. Storno- oder Rücksendungsmails.",
+          "create_placeholder": "Bei Bestellmails ohne erkennbare Artikel wird ein Eintrag „Einkauf bei …“ zum Prüfen angelegt.",
+          "ollama_url": "Nur nötig für KI-Auswertung im Heimnetz, z. B. http://192.168.1.50:11434. Leer lassen = reine Regel-Auswertung auf dem Home-Assistant-Gerät.",
+          "ollama_model": "Wird nur mit Ollama-Server verwendet."
         }
+      }
+    }
+  },
+  "config_subentries": {
+    "mail_account": {
+      "entry_type": "E-Mail-Konto",
+      "initiate_flow": {
+        "user": "E-Mail-Konto hinzufügen",
+        "reconfigure": "E-Mail-Konto ändern"
+      },
+      "step": {
+        "user": {
+          "title": "E-Mail-Konto hinzufügen",
+          "description": "Das Postfach wird nur gelesen (IMAP, schreibgeschützt). Mails werden weder als gelesen markiert noch verschoben. Die Auswertung läuft lokal.\n\n**Gmail:** 2-Schritt-Bestätigung aktivieren und unter myaccount.google.com/apppasswords ein App-Passwort erzeugen. Für archivierte Mails als Ordner `[Gmail]/Alle Nachrichten` eintragen.\n\n**web.de / GMX:** In den Einstellungen unter „POP3/IMAP Abruf“ den Zugriff per IMAP erlauben; dann normales Passwort verwenden.",
+          "data": {
+            "provider": "Anbieter",
+            "username": "E-Mail-Adresse",
+            "password": "Passwort / App-Passwort",
+            "folders": "Ordner"
+          },
+          "data_description": {
+            "folders": "Kommagetrennt, z. B. INBOX, Bestellungen"
+          }
+        },
+        "server": {
+          "title": "IMAP-Server",
+          "data": {
+            "host": "Server",
+            "port": "Port"
+          }
+        },
+        "reconfigure": {
+          "title": "E-Mail-Konto ändern",
+          "data": {
+            "password": "Neues Passwort (leer = unverändert)",
+            "folders": "Ordner",
+            "host": "Server",
+            "port": "Port"
+          }
+        }
+      },
+      "error": {
+        "invalid_auth": "Anmeldung fehlgeschlagen. Bei Gmail ein App-Passwort verwenden, bei web.de IMAP in den Einstellungen freischalten.",
+        "cannot_connect": "Server nicht erreichbar."
+      },
+      "abort": {
+        "already_configured": "Dieses Konto ist bereits eingerichtet.",
+        "reconfigure_successful": "Konto aktualisiert."
+      }
+    }
+  },
+  "selector": {
+    "provider": {
+      "options": {
+        "gmail": "Gmail",
+        "webde": "WEB.DE",
+        "gmx": "GMX",
+        "other": "Anderer IMAP-Server"
       }
     }
   },
@@ -86,13 +158,17 @@
           "name": "Ort im Raum",
           "description": "Genauer Lagerort, z. B. Schrank/Regal."
         },
+        "quantity": {
+          "name": "Menge",
+          "description": "Anzahl gleicher Stücke (Kaufwert gilt pro Stück)."
+        },
         "purchase_date": {
           "name": "Kaufdatum",
           "description": "Kaufdatum"
         },
         "purchase_price": {
           "name": "Kaufwert",
-          "description": "Kaufwert"
+          "description": "Preis pro Stück."
         },
         "current_value": {
           "name": "Zeitwert (manuell)",
@@ -168,13 +244,17 @@
           "name": "Ort im Raum",
           "description": "Genauer Lagerort, z. B. Schrank/Regal."
         },
+        "quantity": {
+          "name": "Menge",
+          "description": "Anzahl gleicher Stücke (Kaufwert gilt pro Stück)."
+        },
         "purchase_date": {
           "name": "Kaufdatum",
           "description": "Kaufdatum"
         },
         "purchase_price": {
           "name": "Kaufwert",
-          "description": "Kaufwert"
+          "description": "Preis pro Stück."
         },
         "current_value": {
           "name": "Zeitwert (manuell)",
@@ -227,6 +307,16 @@
         "title": {
           "name": "Titel",
           "description": "Titel"
+        }
+      }
+    },
+    "scan_email": {
+      "name": "E-Mails nach Einkäufen durchsuchen",
+      "description": "Ruft alle eingerichteten Postfächer ab und legt erkannte Einkäufe als „Zu prüfen“ an.",
+      "fields": {
+        "full_rescan": {
+          "name": "Komplett neu durchsuchen",
+          "description": "Sucht erneut im gesamten Rückblick-Zeitraum. Bereits verarbeitete Mails werden übersprungen."
         }
       }
     }

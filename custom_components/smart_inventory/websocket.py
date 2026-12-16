@@ -28,6 +28,7 @@ ITEM_SCHEMA = {
     vol.Optional("category"): _OPT_STR,
     vol.Optional("area_id"): _OPT_STR,
     vol.Optional("location"): _OPT_STR,
+    vol.Optional("quantity"): vol.Any(None, vol.Coerce(int), ""),
     vol.Optional("purchase_date"): _OPT_STR,
     vol.Optional("purchase_price"): _OPT_NUM,
     vol.Optional("current_value"): _OPT_NUM,
@@ -79,6 +80,7 @@ async def ws_list(hass, connection, msg):
             "categories": await manager.async_categories(),
             "stats": await manager.async_stats(),
             "currency": hass.config.currency,
+            "mail_accounts": len(manager.importer.accounts) if manager.importer else 0,
         },
     )
 
@@ -156,6 +158,31 @@ async def ws_manual_delete(hass, connection, msg):
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/scan_email"})
+@websocket_api.async_response
+@_handle_errors
+async def ws_scan_email(hass, connection, msg):
+    manager = get_manager(hass)
+    connection.send_result(msg["id"], await manager.importer.async_scan())
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/mail_status"})
+@websocket_api.async_response
+@_handle_errors
+async def ws_mail_status(hass, connection, msg):
+    manager = get_manager(hass)
+    importer = manager.importer
+    connection.send_result(
+        msg["id"],
+        {
+            "accounts": [a.title for a in importer.accounts],
+            "scanning": importer.scanning,
+            "last_result": importer.last_result,
+            "log": await hass.async_add_executor_job(manager.db.mail_log, 30),
+        },
+    )
+
+
 @callback
 def async_register_websocket(hass: HomeAssistant) -> None:
     """Register all websocket commands."""
@@ -167,5 +194,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_delete,
         ws_manual_add_url,
         ws_manual_delete,
+        ws_scan_email,
+        ws_mail_status,
     ):
         websocket_api.async_register_command(hass, handler)

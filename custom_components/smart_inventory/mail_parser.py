@@ -1,0 +1,578 @@
+"""Local, rule-based extraction of purchases from e-mails.
+
+No network access and no Home Assistant imports – everything here runs on
+the local machine and is unit-testable. Extraction strategy, in order:
+
+1. schema.org ``Order``/``Invoice`` data embedded as JSON-LD (many shops add
+   this for Gmail; exact data).
+2. Heuristics on the HTML tables / text lines of the mail (product rows are
+   rows with a name and a price, but no "Summe", "Versand", … keyword).
+
+Items found by the heuristics are not guaranteed to be correct, which is why
+the importer stores them with status ``pending`` for the user to confirm.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime
+import email
+from email import policy
+from email.message import EmailMessage
+from email.utils import parseaddr, parsedate_to_datetime
+from html import unescape
+from html.parser import HTMLParser
+import json
+import re
+from typing import Any
+
+DEFAULT_INCLUDE_KEYWORDS = (
+    "bestellung",
+    "bestellbestätigung",
+    "auftragsbestätigung",
+    "kaufbestätigung",
+    "kaufbeleg",
+    "rechnung",
+    "ihr einkauf",
+    "ihre bestellung",
+    "order confirmation",
+    "your order",
+    "receipt",
+    "invoice",
+)
+DEFAULT_EXCLUDE_KEYWORDS = (
+    "storniert",
+    "stornierung",
+    "rücksendung",
+    "retoure",
+    "erstattung",
+    "gutschrift",
+    "bewerten",
+    "bewertung",
+    "newsletter",
+    "zahlungserinnerung",
+    "mahnung",
+    "abonnement",
+)
+
+MAX_ITEMS = 30
+MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
+
+# Row keywords that mark totals, fees etc. – never a product.
+_NON_ITEM = re.compile(
+    r"(zwischensumme|\bsumme\b|gesamt|\btotal|subtotal|versand|lieferung\b|"
+    r"liefer(kosten|gebühr)|porto|\bmwst|\bust\b|\b(mehrwert|umsatz)?steuer\b|\btax\b|"
+    r"rabatt|gutschein|coupon|discount|ersparnis|sie sparen|zahlung|bezahlt|"
+    r"betrag|shipping|handling|pfand|bestell(nummer|nr|datum|ung)|"
+    r"auftrag|rechnungs(nummer|nr|datum|adresse)|kunden(nummer|nr)|"
+    r"\border\b|guthaben|\bpunkte\b|bonus|gebühr|service ?pauschale|"
+    r"zahlungsart|vorkasse|paypal|kreditkarte|lastschrift|klarna)",
+    re.IGNORECASE,
+)
+_LABEL_ONLY = re.compile(
+    r"^(artikel|produkt|beschreibung|bezeichnung|menge|anzahl|stück|preis|"
+    r"einzelpreis|gesamtpreis|item|product|qty|quantity|price|pos\.?|"
+    r"artikelnummer|art\.?-?nr\.?)\s*:?$",
+    re.IGNORECASE,
+)
+
+_AMOUNT = r"\d{1,3}(?:[.\s  ]\d{3})+(?:[.,]\d{2})?|\d+[.,]\d{2}|\d+"
+_PRICE = re.compile(
+    rf"(?:(?:€|EUR)\s*(?P<a>{_AMOUNT})(?:\b|(?=\D)))"
+    rf"|(?:(?P<b>{_AMOUNT})\s*(?:€|EUR\b))",
+    re.IGNORECASE,
+)
+_QTY = re.compile(
+    r"(?:\b(?:menge|anzahl|qty|quantity|stück)\s*:?\s*(?P<a>\d{1,3})\b)"
+    r"|(?:(?:^|\s)(?P<b>\d{1,3})\s*[x×]\s)"
+    r"|(?:\b(?P<c>\d{1,3})\s*(?:stück|stk\.?|pcs)\b)",
+    re.IGNORECASE,
+)
+_ORDER_NO = re.compile(
+    r"(?:bestell(?:ung)?(?:nummer|[\s-]*nr\.?)|auftrags?(?:nummer|[\s-]*nr\.?)|"
+    r"order\s*(?:number|no\.?|nr\.?|id|#)|rechnungs(?:nummer|[\s-]*nr\.?)|"
+    r"bestellung)\s*[:#]?\s*(?P<no>[A-Z0-9][A-Z0-9\-/]{4,30})",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class ParsedItem:
+    name: str
+    price: float | None = None
+    quantity: int = 1
+    url: str | None = None
+    manufacturer: str | None = None
+    model: str | None = None
+    sku: str | None = None
+
+
+@dataclass
+class Attachment:
+    filename: str
+    content: bytes
+    content_type: str
+
+
+@dataclass
+class PurchaseMail:
+    message_id: str | None
+    subject: str
+    sender_name: str
+    sender_address: str
+    date: date | None
+    shop: str | None
+    order_number: str | None = None
+    total: float | None = None
+    items: list[ParsedItem] = field(default_factory=list)
+    attachments: list[Attachment] = field(default_factory=list)
+    method: str = "none"
+    text: str = ""
+
+
+# --------------------------------------------------------------------------
+# Header helpers
+# --------------------------------------------------------------------------
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def is_purchase_candidate(
+    subject: str,
+    include: tuple[str, ...] | list[str] = DEFAULT_INCLUDE_KEYWORDS,
+    exclude: tuple[str, ...] | list[str] = DEFAULT_EXCLUDE_KEYWORDS,
+) -> bool:
+    """Cheap pre-filter on the subject so only relevant mails are downloaded."""
+    subj = _norm(subject).lower()
+    if not subj:
+        return False
+    if any(word and word.lower() in subj for word in exclude):
+        return False
+    return any(word and word.lower() in subj for word in include)
+
+
+def shop_from_sender(name: str, address: str) -> str | None:
+    name = _norm(name).strip("\"'")
+    generic = re.compile(
+        r"\b(no-?reply|noreply|kundenservice|customer service|service|team|"
+        r"info|bestellung(en)?|versand|shop)\b",
+        re.IGNORECASE,
+    )
+    cleaned = _norm(generic.sub("", name)).strip(" -|:,")
+    if cleaned and "@" not in cleaned:
+        return cleaned
+    domain = address.rsplit("@", 1)[-1].lower() if "@" in address else ""
+    parts = [p for p in domain.split(".") if p]
+    if len(parts) >= 2:
+        return parts[-2].capitalize()
+    return name or None
+
+
+def parse_amount(text: str) -> float | None:
+    """Parse a German or English formatted amount ("1.299,00", "19.99")."""
+    raw = re.sub(r"[\s  ]", "", text)
+    if not raw:
+        return None
+    if "," in raw and "." in raw:
+        if raw.rfind(",") > raw.rfind("."):
+            raw = raw.replace(".", "").replace(",", ".")
+        else:
+            raw = raw.replace(",", "")
+    elif "," in raw:
+        head, _, tail = raw.rpartition(",")
+        raw = f"{head.replace(',', '')}.{tail}" if len(tail) == 2 else raw.replace(",", "")
+    elif "." in raw:
+        head, _, tail = raw.rpartition(".")
+        if len(tail) != 2:
+            raw = raw.replace(".", "")
+    try:
+        return round(float(raw), 2)
+    except ValueError:
+        return None
+
+
+def find_prices(text: str) -> list[tuple[float, tuple[int, int]]]:
+    out = []
+    for match in _PRICE.finditer(text):
+        value = parse_amount(match.group("a") or match.group("b") or "")
+        if value is not None:
+            out.append((value, match.span()))
+    return out
+
+
+# --------------------------------------------------------------------------
+# HTML → rows of cells
+# --------------------------------------------------------------------------
+_BLOCK_TAGS = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table"}
+
+
+class _RowExtractor(HTMLParser):
+    """Flatten (nested) HTML tables into rows of cell texts.
+
+    Text inside table cells goes to the innermost open row; text outside of
+    tables becomes single-cell rows split at block elements.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[list[str]] = []
+        self._stack: list[list[list[str]]] = []  # open rows -> cells -> parts
+        self._loose: list[str] = []
+        self._skip = 0
+
+    # loose text handling
+    def _flush_loose(self) -> None:
+        text = _norm(" ".join(self._loose))
+        if text:
+            self.rows.append([text])
+        self._loose = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "head", "title"):
+            self._skip += 1
+            return
+        if tag == "tr":
+            if not self._stack:
+                self._flush_loose()
+            self._stack.append([])
+        elif tag in ("td", "th"):
+            if self._stack:
+                self._stack[-1].append([])
+        elif tag == "br" or tag in _BLOCK_TAGS:
+            if self._stack and self._stack[-1] and self._stack[-1][-1]:
+                self._stack[-1][-1].append("\n")
+            elif not self._stack:
+                self._flush_loose()
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "head", "title"):
+            self._skip = max(0, self._skip - 1)
+            return
+        if tag == "tr" and self._stack:
+            cells = self._stack.pop()
+            texts = []
+            for parts in cells:
+                lines = [_norm(line) for line in "".join(parts).split("\n")]
+                text = "\n".join(line for line in lines if line)
+                if text:
+                    texts.append(text)
+            if texts:
+                self.rows.append(texts)
+        elif tag in _BLOCK_TAGS and not self._stack:
+            self._flush_loose()
+
+    def handle_data(self, data):
+        if self._skip:
+            return
+        if self._stack:
+            row = self._stack[-1]
+            if not row:
+                row.append([])
+            row[-1].append(data)
+        else:
+            self._loose.append(data)
+
+    def close(self):
+        super().close()
+        while self._stack:
+            self.handle_endtag("tr")
+        self._flush_loose()
+
+
+def html_to_rows(html: str) -> list[list[str]]:
+    parser = _RowExtractor()
+    parser.feed(html)
+    parser.close()
+    return parser.rows
+
+
+def text_to_rows(text: str) -> list[list[str]]:
+    rows = []
+    for line in text.splitlines():
+        cells = [c for c in (_norm(p) for p in re.split(r"\t|\s{3,}|\|", line)) if c]
+        if cells:
+            rows.append(cells)
+    return rows
+
+
+# --------------------------------------------------------------------------
+# JSON-LD (schema.org)
+# --------------------------------------------------------------------------
+_JSONLD = re.compile(
+    r"<script[^>]+type=[\"']application/ld\+json[\"'][^>]*>(.*?)</script>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _as_list(value: Any) -> list:
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def _name_of(value: Any) -> str | None:
+    if isinstance(value, dict):
+        value = value.get("name")
+    return _norm(str(value)) if value else None
+
+
+def _walk(obj: Any):
+    if isinstance(obj, dict):
+        yield obj
+        for value in obj.values():
+            yield from _walk(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from _walk(value)
+
+
+def parse_jsonld(html: str) -> tuple[list[ParsedItem], dict[str, Any]]:
+    items: list[ParsedItem] = []
+    meta: dict[str, Any] = {}
+    for block in _JSONLD.findall(html):
+        try:
+            data = json.loads(unescape(block.strip()))
+        except ValueError:
+            continue
+        for node in _walk(data):
+            types = {str(t).split("/")[-1] for t in _as_list(node.get("@type"))}
+            if not types & {"Order", "Invoice"}:
+                continue
+            meta.setdefault("order_number", node.get("orderNumber") or node.get("confirmationNumber"))
+            meta.setdefault("order_date", node.get("orderDate"))
+            meta.setdefault("shop", _name_of(node.get("seller") or node.get("merchant") or node.get("provider")))
+            for offer in _as_list(node.get("acceptedOffer")) + _as_list(node.get("orderedItem")):
+                if not isinstance(offer, dict):
+                    continue
+                product = offer.get("itemOffered") or offer.get("orderedItem") or offer
+                if not isinstance(product, dict):
+                    product = {"name": product}
+                name = _name_of(product)
+                if not name:
+                    continue
+                price = offer.get("price")
+                if price is None and isinstance(offer.get("priceSpecification"), dict):
+                    price = offer["priceSpecification"].get("price")
+                qty = offer.get("eligibleQuantity") or offer.get("orderQuantity") or 1
+                if isinstance(qty, dict):
+                    qty = qty.get("value", 1)
+                try:
+                    quantity = max(1, int(float(qty)))
+                except (TypeError, ValueError):
+                    quantity = 1
+                items.append(
+                    ParsedItem(
+                        name=name,
+                        price=parse_amount(str(price)) if price not in (None, "") else None,
+                        quantity=quantity,
+                        url=product.get("url") if isinstance(product.get("url"), str) else None,
+                        manufacturer=_name_of(product.get("brand") or product.get("manufacturer")),
+                        model=_name_of(product.get("model")),
+                        sku=_name_of(product.get("sku") or product.get("mpn")),
+                    )
+                )
+    return _dedupe(items), {k: v for k, v in meta.items() if v}
+
+
+# --------------------------------------------------------------------------
+# Heuristics
+# --------------------------------------------------------------------------
+def _quantity(text: str) -> int | None:
+    match = _QTY.search(text)
+    if not match:
+        return None
+    value = int(match.group("a") or match.group("b") or match.group("c"))
+    return value if 0 < value < 1000 else None
+
+
+def _looks_like_name(text: str) -> bool:
+    text = text.strip()
+    if not 3 <= len(text) <= 200:
+        return False
+    if _LABEL_ONLY.match(text) or _NON_ITEM.search(text):
+        return False
+    if "@" in text or "http" in text.lower() or text.endswith(":"):
+        return False
+    if len(re.findall(r"[A-Za-zÄÖÜäöüß]", text)) < 3:
+        return False
+    if len(text.split()) > 18:  # long sentences are prose, not products
+        return False
+    if re.fullmatch(r"[\d\s.,:/x×-]+", text):
+        return False
+    return True
+
+
+def _strip_tokens(text: str) -> str:
+    text = _PRICE.sub(" ", text)
+    text = _QTY.sub(" ", text)
+    text = re.sub(r"^\s*\d{1,3}\s*[x×]\s*", " ", text)
+    return _norm(text).strip(" -–|:,;")
+
+
+def _name_from_cells(cells: list[str]) -> str | None:
+    candidates = []
+    for cell in cells:
+        first_line = cell.split("\n", 1)[0]
+        stripped = _strip_tokens(first_line)
+        if _looks_like_name(stripped):
+            candidates.append(stripped)
+    return max(candidates, key=len) if candidates else None
+
+
+def _item_price(prices: list[float], quantity: int) -> float | None:
+    if not prices:
+        return None
+    if quantity > 1:
+        if len(prices) >= 2:
+            # Typical "unit price | total price" columns.
+            unit = min(prices)
+            return unit
+        return round(prices[0] / quantity, 2)
+    return prices[0]
+
+
+def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
+    items: list[ParsedItem] = []
+    total: float | None = None
+    pending_name: str | None = None
+    pending_qty: int | None = None
+    for cells in rows:
+        text = " ".join(cells)
+        prices = [p for p, _ in find_prices(text)]
+        if _NON_ITEM.search(text):
+            if prices and re.search(r"gesamt|summe|total|betrag", text, re.IGNORECASE):
+                total = max(prices) if total is None else max(total, max(prices))
+            # a "Menge: 2" style row is fine, a totals row resets the context
+            if not prices:
+                pending_name = None
+            continue
+        quantity = _quantity(text)
+        if quantity is None and prices:
+            # quantity in its own column ("1 | Name | 2 | 9,99 €"); the last
+            # bare number wins so a leading position column is ignored.
+            bare = [int(c) for c in cells if re.fullmatch(r"\d{1,3}", c.strip())]
+            if bare and 0 < bare[-1] < 1000:
+                quantity = bare[-1]
+        name = _name_from_cells(cells)
+        if prices and name:
+            qty = quantity or 1
+            items.append(ParsedItem(name=name, price=_item_price(prices, qty), quantity=qty))
+            pending_name = pending_qty = None
+        elif prices and pending_name:
+            qty = quantity or pending_qty or 1
+            items.append(ParsedItem(name=pending_name, price=_item_price(prices, qty), quantity=qty))
+            pending_name = pending_qty = None
+        elif name and not prices:
+            pending_name = name
+            pending_qty = quantity
+        elif quantity and pending_name:
+            pending_qty = quantity
+        if len(items) >= MAX_ITEMS:
+            break
+    return _dedupe(items), total
+
+
+def _dedupe(items: list[ParsedItem]) -> list[ParsedItem]:
+    seen: set[str] = set()
+    out = []
+    for item in items:
+        key = item.name.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(item)
+    return out[:MAX_ITEMS]
+
+
+# --------------------------------------------------------------------------
+# Main entry point
+# --------------------------------------------------------------------------
+def _bodies(msg: EmailMessage) -> tuple[str, str, list[Attachment]]:
+    html_parts: list[str] = []
+    text_parts: list[str] = []
+    attachments: list[Attachment] = []
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        ctype = part.get_content_type()
+        filename = part.get_filename()
+        disposition = (part.get_content_disposition() or "").lower()
+        if filename or disposition == "attachment":
+            if ctype == "application/pdf" or (filename or "").lower().endswith(".pdf"):
+                payload = part.get_payload(decode=True) or b""
+                if 0 < len(payload) <= MAX_ATTACHMENT_BYTES:
+                    attachments.append(
+                        Attachment(filename or "rechnung.pdf", payload, "application/pdf")
+                    )
+            continue
+        try:
+            content = part.get_content()
+        except (LookupError, ValueError):
+            payload = part.get_payload(decode=True) or b""
+            content = payload.decode("utf-8", errors="replace")
+        if not isinstance(content, str):
+            continue
+        if ctype == "text/html":
+            html_parts.append(content)
+        elif ctype == "text/plain":
+            text_parts.append(content)
+    return "\n".join(html_parts), "\n".join(text_parts), attachments
+
+
+def _parse_date(value: Any) -> date | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).date()
+    except ValueError:
+        return None
+
+
+def parse_message(raw: bytes) -> PurchaseMail:
+    msg = email.message_from_bytes(raw, policy=policy.default)
+    subject = _norm(str(msg.get("Subject", "")))
+    sender_name, sender_address = parseaddr(str(msg.get("From", "")))
+    try:
+        sent = parsedate_to_datetime(str(msg.get("Date"))).date() if msg.get("Date") else None
+    except (TypeError, ValueError):
+        sent = None
+    html, text, attachments = _bodies(msg)
+
+    result = PurchaseMail(
+        message_id=_norm(str(msg.get("Message-ID", ""))) or None,
+        subject=subject,
+        sender_name=sender_name,
+        sender_address=sender_address.lower(),
+        date=sent,
+        shop=shop_from_sender(sender_name, sender_address),
+        attachments=attachments,
+    )
+
+    rows = html_to_rows(html) if html else text_to_rows(text)
+    result.text = "\n".join(" | ".join(r) for r in rows)[:20000]
+
+    order = _ORDER_NO.search(f"{subject}\n{result.text}")
+    if order:
+        result.order_number = order.group("no")
+
+    if html:
+        items, meta = parse_jsonld(html)
+        if items:
+            result.items = items
+            result.method = "jsonld"
+            result.order_number = str(meta.get("order_number") or result.order_number or "") or None
+            result.date = _parse_date(meta.get("order_date")) or result.date
+            result.shop = meta.get("shop") or result.shop
+            result.total = parse_rows(rows)[1]
+            return result
+
+    items, total = parse_rows(rows)
+    if not items and html and text:
+        items, total2 = parse_rows(text_to_rows(text))
+        total = total or total2
+    result.items = items
+    result.total = total
+    result.method = "heuristic" if items else "none"
+    return result

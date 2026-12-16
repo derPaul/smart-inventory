@@ -29,6 +29,12 @@ add_item:
       example: "Regal links, 2. Fach"
       selector:
         text:
+    quantity:
+      selector:
+        number:
+          min: 1
+          max: 10000
+          mode: box
     purchase_date:
       selector:
         date:
@@ -110,6 +116,12 @@ update_item:
     location:
       selector:
         text:
+    quantity:
+      selector:
+        number:
+          min: 1
+          max: 10000
+          mode: box
     purchase_date:
       selector:
         date:
@@ -173,3 +185,10 @@ add_manual:
     title:
       selector:
         text:
+
+scan_email:
+  fields:
+    full_rescan:
+      default: false
+      selector:
+        boolean:

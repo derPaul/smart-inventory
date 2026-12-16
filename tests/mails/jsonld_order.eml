@@ -1,0 +1,17 @@
+From: "Technikshop Kundenservice" <noreply@technikshop.de>
+To: kunde@example.com
+Subject: Ihre Bestellung 4711-0815 ist eingegangen
+Date: Mon, 30 Nov 2026 10:15:00 +0100
+Message-ID: <order-4711@technikshop.de>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<html><head>
+<script type="application/ld+json">
+{"@context":"http://schema.org","@type":"Order","merchant":{"@type":"Organization","name":"Technikshop"},
+ "orderNumber":"4711-0815","orderDate":"2026-11-30T10:14:00+01:00","priceCurrency":"EUR",
+ "acceptedOffer":[
+   {"@type":"Offer","itemOffered":{"@type":"Product","name":"Bosch Akkuschrauber GSR 12V-15","brand":{"name":"Bosch"},"url":"https://technikshop.de/p/123","sku":"06019F6000"},"price":"129.99","priceCurrency":"EUR","eligibleQuantity":{"@type":"QuantitativeValue","value":1}},
+   {"@type":"Offer","itemOffered":{"@type":"Product","name":"Bit-Set 32-teilig"},"price":"14.90","eligibleQuantity":{"value":2}}
+ ]}
+</script></head><body><p>Danke für Ihre Bestellung!</p></body></html>

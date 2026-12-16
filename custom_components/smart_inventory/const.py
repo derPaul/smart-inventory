@@ -29,3 +29,31 @@ STATUSES = (STATUS_ACTIVE, STATUS_PENDING, STATUS_DISPOSED)
 
 SOURCE_MANUAL = "manual"
 SOURCE_EMAIL = "email"
+
+# --- e-mail import -----------------------------------------------------------
+SUBENTRY_MAIL = "mail_account"
+
+CONF_PROVIDER = "provider"
+CONF_FOLDERS = "folders"
+CONF_SCAN_INTERVAL = "scan_interval"
+CONF_LOOKBACK_DAYS = "lookback_days"
+CONF_INCLUDE_KEYWORDS = "include_keywords"
+CONF_EXCLUDE_KEYWORDS = "exclude_keywords"
+CONF_CREATE_PLACEHOLDER = "create_placeholder"
+CONF_OLLAMA_URL = "ollama_url"
+CONF_OLLAMA_MODEL = "ollama_model"
+
+DEFAULT_SCAN_INTERVAL = 60  # minutes, 0 = only manually
+DEFAULT_LOOKBACK_DAYS = 90
+DEFAULT_CREATE_PLACEHOLDER = True
+DEFAULT_OLLAMA_MODEL = "qwen2.5:7b"
+
+PROVIDERS = ("gmail", "webde", "gmx", "other")
+DEFAULT_FOLDERS = {
+    "gmail": "INBOX",
+    "webde": "INBOX",
+    "gmx": "INBOX",
+    "other": "INBOX",
+}
+
+NOTIFICATION_ID = "smart_inventory_mail_import"

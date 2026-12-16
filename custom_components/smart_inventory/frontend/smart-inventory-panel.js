@@ -17,15 +17,24 @@ const FIELDS = [
   { key: "serial_number", label: "Seriennummer", type: "text" },
   { key: "area_id", label: "Raum", type: "area" },
   { key: "location", label: "Ort im Raum (Schrank, Regal …)", type: "text" },
+  { key: "quantity", label: "Menge", type: "int" },
   { key: "purchase_date", label: "Kaufdatum", type: "date" },
   { key: "shop", label: "Händler", type: "text" },
-  { key: "purchase_price", label: "Kaufwert", type: "number" },
+  { key: "purchase_price", label: "Kaufwert (pro Stück)", type: "number" },
   { key: "current_value", label: "Zeitwert (leer = automatisch)", type: "number" },
   { key: "depreciation_years", label: "Nutzungsdauer in Jahren (leer = Standard)", type: "number" },
-  { key: "warranty_until", label: "Garantie bis", type: "date" },
   { key: "status", label: "Status", type: "status" },
+  { key: "warranty_until", label: "Garantie bis", type: "date" },
   { key: "notes", label: "Notizen", type: "textarea", wide: true },
 ];
+
+const MAIL_RESULTS = {
+  jsonld: "Artikel erkannt (strukturierte Daten)",
+  heuristic: "Artikel erkannt",
+  llm: "Artikel erkannt (Ollama)",
+  placeholder: "Platzhalter angelegt",
+  none: "Keine Artikel gefunden",
+};
 
 const esc = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (c) => ({
@@ -95,6 +104,7 @@ class SmartInventoryPanel extends HTMLElement {
       this._categories = res.categories;
       this._stats = res.stats;
       this._currency = res.currency || "EUR";
+      this._mailAccounts = res.mail_accounts || 0;
       this._loaded = true;
       this._renderList();
       if (this._detail) await this._openDetail(this._detail.id, true);
@@ -133,6 +143,8 @@ class SmartInventoryPanel extends HTMLElement {
       <div class="toolbar">
         <ha-menu-button></ha-menu-button>
         <div class="title">Inventar</div>
+        <button class="primary hidden" id="scan" title="Postfächer nach Einkäufen durchsuchen">✉ E-Mails prüfen</button>
+        <button class="primary hidden" id="log" title="Import-Protokoll">Protokoll</button>
         <button class="primary" id="add">+ Artikel</button>
       </div>
       <div class="content">
@@ -150,6 +162,7 @@ class SmartInventoryPanel extends HTMLElement {
       </div>
       <dialog id="edit"></dialog>
       <dialog id="detail"></dialog>
+      <dialog id="maillog"></dialog>
       <datalist id="si-categories"></datalist>
       <div id="toast" class="toast"></div>
     `;
@@ -158,6 +171,8 @@ class SmartInventoryPanel extends HTMLElement {
     menu.hass = this._hass;
     menu.narrow = this._narrow;
     root.getElementById("add").addEventListener("click", () => this._openEdit(null));
+    root.getElementById("scan").addEventListener("click", () => this._scanMail());
+    root.getElementById("log").addEventListener("click", () => this._openMailLog());
     let timer;
     root.getElementById("search").addEventListener("input", (ev) => {
       clearTimeout(timer);
@@ -198,6 +213,8 @@ class SmartInventoryPanel extends HTMLElement {
   _renderList() {
     const root = this.shadowRoot;
     const s = this._stats;
+    root.getElementById("scan").classList.toggle("hidden", !this._mailAccounts);
+    root.getElementById("log").classList.toggle("hidden", !this._mailAccounts);
     root.getElementById("stats").innerHTML = `
       <div class="stat"><span>${s.count}</span>Artikel</div>
       <div class="stat"><span>${this._money(s.purchase_total)}</span>Kaufwert</div>
@@ -230,7 +247,7 @@ class SmartInventoryPanel extends HTMLElement {
             (i) => `
           <tr data-id="${esc(i.id)}" class="${i.status !== "active" ? "status-" + esc(i.status) : ""}">
             <td>
-              <div class="name">${esc(i.name)}
+              <div class="name">${i.quantity > 1 ? `${i.quantity} × ` : ""}${esc(i.name)}
                 ${i.status !== "active" ? `<span class="badge">${esc(STATUS_LABELS[i.status] || i.status)}</span>` : ""}
               </div>
               <div class="sub">${esc([i.manufacturer, i.model].filter(Boolean).join(" · "))}</div>
@@ -276,14 +293,18 @@ class SmartInventoryPanel extends HTMLElement {
         <button class="icon" data-act="close" title="Schließen">✕</button>
       </div>
       <div class="dialog-body">
-        ${item.status === "pending" ? `<div class="notice">Automatisch erkannt – bitte prüfen und bestätigen.
-            <button class="primary small" data-act="confirm">Bestätigen</button></div>` : ""}
+        ${item.status === "pending" ? `<div class="notice">Automatisch erkannt – bitte prüfen, ggf. bearbeiten und bestätigen.
+            <div class="notice-actions">
+              <button class="primary small" data-act="confirm">Bestätigen</button>
+              <button class="small" data-act="discard">Verwerfen</button>
+            </div></div>` : ""}
         ${row("Hersteller", esc(item.manufacturer))}
         ${row("Modell", esc(item.model))}
         ${row("Seriennummer", esc(item.serial_number))}
         ${row("Herstellerlink", url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>` : esc(item.manufacturer_url))}
         ${row("Kategorie", esc(item.category))}
         ${row("Ort", esc([item.area_name, item.location].filter(Boolean).join(" · ")))}
+        ${item.quantity > 1 ? row("Menge", String(item.quantity)) : ""}
         ${row("Kaufdatum", item.purchase_date ? this._date(item.purchase_date) : "")}
         ${row("Händler", esc(item.shop))}
         ${row("Kaufwert", item.purchase_price !== null ? this._money(item.purchase_price) : "")}
@@ -333,6 +354,8 @@ class SmartInventoryPanel extends HTMLElement {
     const confirmBtn = dialog.querySelector('[data-act="confirm"]');
     if (confirmBtn)
       confirmBtn.onclick = () => this._save(item.id, { status: "active" }, false);
+    const discardBtn = dialog.querySelector('[data-act="discard"]');
+    if (discardBtn) discardBtn.onclick = () => this._delete(item, true);
     dialog.querySelector('[data-act="add-url"]').onclick = () => this._addManualUrl(item.id);
     dialog.querySelector("#m-file").onchange = (ev) => this._uploadManual(item.id, ev.target.files[0]);
     dialog.querySelectorAll("[data-manual]").forEach((a) =>
@@ -418,8 +441,11 @@ class SmartInventoryPanel extends HTMLElement {
     }
   }
 
-  async _delete(item) {
-    if (!confirm(`„${item.name}“ wirklich löschen? Hochgeladene Dateien werden ebenfalls entfernt.`)) return;
+  async _delete(item, discard = false) {
+    const question = discard
+      ? `„${item.name}“ verwerfen? Die Mail wird beim nächsten Abruf nicht erneut ausgewertet.`
+      : `„${item.name}“ wirklich löschen? Hochgeladene Dateien werden ebenfalls entfernt.`;
+    if (!confirm(question)) return;
     try {
       await this._hass.callWS({ type: `${DOMAIN}/delete`, item_id: item.id });
       this.shadowRoot.getElementById("detail").close();
@@ -452,6 +478,8 @@ class SmartInventoryPanel extends HTMLElement {
         }
         case "number":
           return `<input name="${f.key}" type="number" step="0.01" min="0" value="${v}">`;
+        case "int":
+          return `<input name="${f.key}" type="number" step="1" min="1" value="${v || 1}">`;
         default:
           return `<input name="${f.key}" type="${f.type}" value="${v}" ${f.required ? "required" : ""} ${
             f.list ? `list="${f.list}"` : ""
@@ -481,6 +509,7 @@ class SmartInventoryPanel extends HTMLElement {
         const el = ev.target.elements[f.key];
         const raw = el.value.trim();
         if (f.type === "number") data[f.key] = raw === "" ? null : Number(raw);
+        else if (f.type === "int") data[f.key] = raw === "" ? 1 : parseInt(raw, 10);
         else data[f.key] = raw === "" ? null : raw;
       }
       if (!data.name) return this._toast("Bitte eine Bezeichnung angeben.");
@@ -504,6 +533,66 @@ class SmartInventoryPanel extends HTMLElement {
     } catch (err) {
       this._toast(`Speichern fehlgeschlagen: ${err.message || err}`);
     }
+  }
+
+  // ---------------------------------------------------------------- mail
+  async _scanMail() {
+    const btn = this.shadowRoot.getElementById("scan");
+    btn.disabled = true;
+    btn.textContent = "✉ Prüfe …";
+    try {
+      const res = await this._hass.callWS({ type: `${DOMAIN}/scan_email` });
+      if (res.status === "busy") {
+        this._toast("Abruf läuft bereits.");
+      } else {
+        const errors = (res.errors || []).map((e) => `${e.account}: ${e.error}`);
+        this._toast(
+          errors.length
+            ? `Fehler – ${errors.join(" · ")}`
+            : res.new_items
+              ? `${res.new_items} neue Artikel erkannt – siehe „Zu prüfen“.`
+              : "Keine neuen Einkäufe gefunden."
+        );
+      }
+      await this._load();
+    } catch (err) {
+      this._toast(`Fehler: ${err.message || err}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "✉ E-Mails prüfen";
+    }
+  }
+
+  async _openMailLog() {
+    const dialog = this.shadowRoot.getElementById("maillog");
+    let status;
+    try {
+      status = await this._hass.callWS({ type: `${DOMAIN}/mail_status` });
+    } catch (err) {
+      this._toast(`Fehler: ${err.message || err}`);
+      return;
+    }
+    const last = status.last_result;
+    dialog.innerHTML = `
+      <div class="dialog-head">
+        <h2>E-Mail-Import</h2>
+        <button class="icon" data-act="close" title="Schließen">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div class="sub">Konten: ${esc(status.accounts.join(", ") || "–")}${status.scanning ? " · Abruf läuft …" : ""}</div>
+        ${last ? `<div class="sub">Letzter Abruf: ${last.accounts
+          .map((a) => `${esc(a.account)}: ${a.error ? `<span class="err">${esc(a.error)}</span>` : `${a.scanned} Mails geprüft, ${a.candidates} Kandidaten, ${a.new_items} neue Artikel`}`)
+          .join(" · ")}</div>` : ""}
+        <h3>Zuletzt ausgewertete Mails</h3>
+        ${status.log.length ? `<table class="log"><tbody>${status.log
+          .map((l) => `<tr>
+            <td class="nowrap">${this._date(l.mail_date)}</td>
+            <td><div>${esc(l.subject)}</div><div class="sub">${esc(l.sender)}</div></td>
+            <td>${esc(MAIL_RESULTS[l.result] || l.result)}${l.item_count ? ` (${l.item_count})` : ""}</td>
+          </tr>`).join("")}</tbody></table>` : `<div class="sub">Noch keine Mails ausgewertet.</div>`}
+      </div>`;
+    dialog.querySelector('[data-act="close"]').onclick = () => dialog.close();
+    dialog.showModal();
   }
 
   _toast(text) {
@@ -558,6 +647,12 @@ const STYLE = `
   }
   button.primary { background: var(--primary-color); color: var(--text-primary-color, white); border-color: transparent; }
   .toolbar button.primary { background: rgba(255,255,255,.18); }
+  .hidden { display: none; }
+  .notice-actions { margin-top: 8px; }
+  .notice-actions button.small { margin-left: 0; margin-right: 8px; }
+  .err { color: var(--error-color, #db4437); }
+  .nowrap { white-space: nowrap; }
+  table.log td { font-size: 14px; }
   button.danger { color: var(--error-color, #db4437); }
   button.small { padding: 4px 10px; margin-left: 8px; }
   button.icon { border: none; background: none; padding: 4px 8px; font-size: 16px; }

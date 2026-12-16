@@ -1,8 +1,19 @@
 {
   "services": {
-    "add_item": { "service": "mdi:package-variant-plus" },
-    "update_item": { "service": "mdi:package-variant" },
-    "remove_item": { "service": "mdi:package-variant-remove" },
-    "add_manual": { "service": "mdi:book-open-variant" }
+    "add_item": {
+      "service": "mdi:package-variant-plus"
+    },
+    "update_item": {
+      "service": "mdi:package-variant"
+    },
+    "remove_item": {
+      "service": "mdi:package-variant-remove"
+    },
+    "add_manual": {
+      "service": "mdi:book-open-variant"
+    },
+    "scan_email": {
+      "service": "mdi:email-search"
+    }
   }
 }

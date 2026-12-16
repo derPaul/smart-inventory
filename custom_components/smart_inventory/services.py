@@ -22,6 +22,7 @@ SERVICE_ADD_ITEM = "add_item"
 SERVICE_UPDATE_ITEM = "update_item"
 SERVICE_REMOVE_ITEM = "remove_item"
 SERVICE_ADD_MANUAL = "add_manual"
+SERVICE_SCAN_EMAIL = "scan_email"
 
 _ITEM_FIELDS = {
     vol.Optional("manufacturer"): cv.string,
@@ -31,6 +32,7 @@ _ITEM_FIELDS = {
     vol.Optional("category"): cv.string,
     vol.Optional("area_id"): cv.string,
     vol.Optional("location"): cv.string,
+    vol.Optional("quantity"): vol.All(vol.Coerce(int), vol.Range(min=1)),
     vol.Optional("purchase_date"): cv.date,
     vol.Optional("purchase_price"): vol.Coerce(float),
     vol.Optional("current_value"): vol.Coerce(float),
@@ -112,4 +114,18 @@ def async_register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, SERVICE_REMOVE_ITEM, remove_item, REMOVE_SCHEMA)
     hass.services.async_register(
         DOMAIN, SERVICE_ADD_MANUAL, add_manual, MANUAL_SCHEMA, SupportsResponse.OPTIONAL
+    )
+
+    async def scan_email(call: ServiceCall) -> ServiceResponse:
+        manager = get_manager(hass)
+        if call.data["full_rescan"]:
+            await hass.async_add_executor_job(manager.db.reset_mail_state, None)
+        return await manager.importer.async_scan()
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SCAN_EMAIL,
+        scan_email,
+        vol.Schema({vol.Optional("full_rescan", default=False): cv.boolean}),
+        SupportsResponse.OPTIONAL,
     )
