@@ -14,6 +14,8 @@ import imaplib
 import re
 import ssl
 
+from .mail_parser import header as safe_header
+
 IMAP_SERVERS = {
     "gmail": ("imap.gmail.com", 993),
     "webde": ("imap.web.de", 993),
@@ -103,8 +105,8 @@ def _subjects(conn: imaplib.IMAP4_SSL, uids: list[int]) -> dict[int, tuple[str, 
                 continue
             header = message_from_bytes(part[1], policy=policy.default)
             result[int(match.group(1))] = (
-                str(header.get("Subject", "")),
-                str(header.get("From", "")),
+                safe_header(header, "Subject"),
+                safe_header(header, "From"),
             )
     return result
 

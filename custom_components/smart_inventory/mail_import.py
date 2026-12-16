@@ -160,7 +160,11 @@ class MailImporter:
                 "status": "ok", "accounts": [], "new_items": 0, "remaining": 0
             }
             for account in self.accounts:
-                result = await self._scan_account(account)
+                try:
+                    result = await self._scan_account(account)
+                except Exception as err:  # noqa: BLE001 - one bad mail must not stop the chain
+                    _LOGGER.exception("E-Mail-Scan für %s fehlgeschlagen", account.title)
+                    result = {"account": account.title, "subentry_id": account.subentry_id, "error": str(err)}
                 summary["accounts"].append(result)
                 summary["new_items"] += result.get("new_items", 0)
                 summary["remaining"] += result.get("remaining", 0)

@@ -98,3 +98,21 @@ def test_uidvalidity_change_restarts(fake):
         is_candidate=is_purchase_candidate,
     )
     assert [uid for uid, _ in res.messages] == [10, 12]
+
+
+def test_malformed_from_header_does_not_crash(fake):
+    fake.mailboxes["INBOX"][13] = (
+        b"From: =?utf-8?q?Shop=0D=0AX?= <order@myshop.de>\r\n"
+        b"Subject: Ihre Bestellung 12345\r\n\r\n1 x Akku-Staubsauger X5    249,00 EUR"
+    )
+    conn = mail_fetch.connect("h", 993, "u", "secret")
+    res = mail_fetch.fetch_folder(
+        conn, "INBOX", uidvalidity=None, last_uid=None, since=date(2026, 1, 1),
+        is_candidate=is_purchase_candidate,
+    )
+    assert 13 in [uid for uid, _ in res.messages]
+    from custom_components.smart_inventory.mail_parser import parse_message
+
+    mail = parse_message(fake.mailboxes["INBOX"][13])
+    assert mail.sender_address == "order@myshop.de"
+    assert [i.name for i in mail.items] == ["Akku-Staubsauger X5"]

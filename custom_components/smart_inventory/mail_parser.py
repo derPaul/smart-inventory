@@ -276,13 +276,25 @@ def _address_in(value: str) -> str:
     return address.lower()
 
 
+def header(msg: EmailMessage, name: str) -> str:
+    """A header as text; malformed headers fall back to their raw value."""
+    try:
+        value = msg.get(name)
+        return "" if value is None else str(value)
+    except Exception:  # noqa: BLE001 - broken headers must never stop a scan
+        for key, raw in msg.raw_items():
+            if key.lower() == name.lower():
+                return _norm(str(raw).replace("\r", " ").replace("\n", " "))
+        return ""
+
+
 def _sender(msg: EmailMessage) -> tuple[str, str]:
-    raw = str(msg.get("From", ""))
+    raw = header(msg, "From")
     try:
         for addr in msg["From"].addresses:
             if addr.domain:
                 return addr.display_name, addr.addr_spec.lower()
-    except (AttributeError, TypeError, IndexError):
+    except Exception:  # noqa: BLE001
         pass
     name, address = parseaddr(raw)
     return name, _address_in(raw) if "@" not in address else address.lower()
@@ -720,16 +732,17 @@ def _parse_date(value: Any) -> date | None:
 
 def parse_message(raw: bytes) -> PurchaseMail:
     msg = email.message_from_bytes(raw, policy=policy.default)
-    subject = _norm(str(msg.get("Subject", "")))
+    subject = _norm(header(msg, "Subject"))
     sender_name, sender_address = _sender(msg)
     try:
-        sent = parsedate_to_datetime(str(msg.get("Date"))).date() if msg.get("Date") else None
+        date_header = header(msg, "Date")
+        sent = parsedate_to_datetime(date_header).date() if date_header else None
     except (TypeError, ValueError):
         sent = None
     html, text, attachments = _bodies(msg)
 
     result = PurchaseMail(
-        message_id=_norm(str(msg.get("Message-ID", ""))) or None,
+        message_id=_norm(header(msg, "Message-ID")) or None,
         subject=subject,
         sender_name=sender_name,
         sender_address=sender_address.lower(),

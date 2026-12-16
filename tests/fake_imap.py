@@ -49,10 +49,13 @@ class FakeIMAP:
             for uid in (int(u) for u in uids.split(",")):
                 raw = box[uid]
                 if "HEADER.FIELDS" in what:
-                    msg = message_from_bytes(raw, policy=policy.default)
-                    header = (
-                        f"Subject: {msg['Subject']}\r\nFrom: {msg['From']}\r\n\r\n"
-                    ).encode()
+                    # raw header lines, like a real server sends them
+                    head = raw.split(b"\r\n\r\n", 1)[0].split(b"\r\n")
+                    header = b"".join(
+                        line + b"\r\n"
+                        for line in head
+                        if line.lower().startswith((b"subject:", b"from:"))
+                    ) + b"\r\n"
                     out.append((f"{uid} (UID {uid} BODY[HEADER] {{1}}".encode(), header))
                 else:
                     out.append((f"{uid} (UID {uid} BODY[] {{1}}".encode(), raw))
