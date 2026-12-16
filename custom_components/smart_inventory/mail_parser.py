@@ -704,7 +704,24 @@ def _item_price(prices: list[float], quantity: int) -> float | None:
     return prices[0]
 
 
+def _explode(rows: list[list[str]]) -> list[list[str]]:
+    """Split single-cell rows holding several lines (<br>, <p> inside a <td>).
+
+    Amazon puts name, condition, seller and price into one cell. Rows with
+    several columns stay as they are – there a second line is usually the
+    variant of the product next to its price.
+    """
+    out: list[list[str]] = []
+    for cells in rows:
+        if len(cells) == 1 and "\n" in cells[0]:
+            out.extend([ln.strip()] for ln in cells[0].split("\n") if ln.strip())
+        else:
+            out.append(cells)
+    return out
+
+
 def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
+    rows = _explode(rows)
     items: list[ParsedItem] = []
     total: float | None = None
     pending_name: str | None = None

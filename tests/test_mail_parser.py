@@ -396,6 +396,19 @@ def test_amazon_2024_order_header_in_own_row():
     ]
 
 
+def test_amazon_lines_inside_one_cell():
+    items, total = parse_rows([
+        ["Bestellnummer: #\n028-9960871-1559518"],
+        ["Silk'n Ersatzbürstenköpfe, Familienp...\nZustand: Neu\n"
+         "Verkauft von: Deltatecc GmbH\nEUR 39,99"],
+        ["Gesamtbetrag der Bestellung:", "EUR 39,99"],
+        ["Weiter einkaufen"],
+        ["Apple Pencil Pro: Fortschrittliche..."], ["129,00 €"],
+    ])
+    assert [(i.name, i.price) for i in items] == [("Silk'n Ersatzbürstenköpfe, Familienp", 39.99)]
+    assert total == 39.99
+
+
 def test_rows_after_grand_total_are_ads():
     items, total = parse_rows([
         ["Akku-Staubsauger X5", "249,00 €"],
