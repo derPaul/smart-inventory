@@ -409,6 +409,34 @@ def test_amazon_lines_inside_one_cell():
     assert total == 39.99
 
 
+def test_amazon_2022_real_cell_structure():
+    name = "CASH-MERE.CH 100% Kaschmir Damen Yogahose (Schwarz, {})"
+    rows = [
+        ["Bestellbestätigung Bestellung # 304-3118565-8196315\nBestellung # 304-1898156-0274717"],
+        ["Bestellnummer #304-3118565-8196315\nAufgegeben am 30. Oktober 2022"],
+        ["Bestelldetails anzeigen"],
+        ["Endbetrag inkl. USt.:", "EUR 150,00"],
+        ["Gewählte Zahlungsart:", "Visa"],
+        ["Zustellung:\nDonnerstag, 3 November\nVersandart:\nPremiumversand",
+         "Die Bestellung geht an:\nPaul\nBerlin, Berlin\nDeutschland"],
+        [name.format("M") + "\nZustand: Neu\nVerkauft von: CASH-MERE\nVersand durch Amazon",
+         "EUR 150,00"],
+        ["Bestellnummer #304-1898156-0274717\nAufgegeben am 30. Oktober 2022"],
+        ["Endbetrag inkl. USt.:", "EUR 155,00"],
+        ["Zustellung:\nMittwoch, 2 November", "Die Bestellung geht an:\nPaul"],
+        [name.format("L") + "\nZustand: Neu\nVerkauft von: CASH-MERE\nVersand durch Amazon",
+         "EUR 155,00"],
+        ["Wir freuen uns auf Ihren nächsten Besuch!\nAmazon.de"],
+        ["Weiter einkaufen"],
+        ["2022 Apple MacBook Air Laptop mit M2..."], ["1.577,98 €"],
+    ]
+    items, total = parse_rows(rows)
+    assert [(i.name, i.price) for i in items] == [
+        (name.format("M"), 150.0), (name.format("L"), 155.0)
+    ]
+    assert total == 155.0
+
+
 def test_rows_after_grand_total_are_ads():
     items, total = parse_rows([
         ["Akku-Staubsauger X5", "249,00 €"],

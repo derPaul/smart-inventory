@@ -705,18 +705,40 @@ def _item_price(prices: list[float], quantity: int) -> float | None:
 
 
 def _explode(rows: list[list[str]]) -> list[list[str]]:
-    """Split single-cell rows holding several lines (<br>, <p> inside a <td>).
+    """Split cells holding several lines (<br>, <p> inside a <td>).
 
-    Amazon puts name, condition, seller and price into one cell. Rows with
-    several columns stay as they are – there a second line is usually the
-    variant of the product next to its price.
+    Amazon puts name, condition, seller (and sometimes the price) into one
+    cell. Single-cell rows are split line by line. In rows with several
+    columns a cell is only split when its further lines are item details
+    ("Zustand: Neu", "Verkauft von: X"); its last line keeps the other
+    columns, so "Versand durch Amazon | EUR 150,00" still carries the price.
+    A plain second line ("Name / 55 Zoll, Schwarz | 1.299 €") is left alone.
     """
     out: list[list[str]] = []
     for cells in rows:
-        if len(cells) == 1 and "\n" in cells[0]:
-            out.extend([ln.strip()] for ln in cells[0].split("\n") if ln.strip())
-        else:
+        if not any("\n" in c for c in cells):
             out.append(cells)
+            continue
+        if len(cells) == 1:
+            out.extend([ln.strip()] for ln in cells[0].split("\n") if ln.strip())
+            continue
+        split = False
+        for cell in cells:
+            lines = [ln.strip() for ln in cell.split("\n") if ln.strip()]
+            if any(_ITEM_META.match(ln) for ln in lines[1:]):
+                split = True
+        if not split:
+            out.append(cells)
+            continue
+        last: list[str] = []
+        for cell in cells:
+            lines = [ln.strip() for ln in cell.split("\n") if ln.strip()]
+            if not lines:
+                continue
+            out.extend([ln] for ln in lines[:-1])
+            last.append(lines[-1])
+        if last:
+            out.append(last)
     return out
 
 
