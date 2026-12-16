@@ -66,6 +66,7 @@ DEFAULT_EXCLUDE_KEYWORDS = (
     "umfrage",
     "wie zufrieden",
     "monatsrechnung",
+    "monatsabrechnung",
     "erinnerung",
     "letzte bestellung",
     "geschenk",
@@ -110,6 +111,7 @@ SHIPPING_SUBJECT = re.compile(
 )
 
 MAX_ITEMS = 30
+MAX_PRICE = 100_000
 MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
 
 # Row keywords that mark totals, fees etc. – never a product.
@@ -125,7 +127,7 @@ _NON_ITEM = re.compile(
     r"\biban\b|\bbic\b|\buvp\b|statt\b|sie zahlen|du zahlst|bezahl|abbuchung|"
     r"fällig|ratenzahlung|lieferadresse|rechnungsadresse|kontonummer|"
     r"kapital|handelsregister|amtsgericht|registergericht|geschäftsführ|"
-    r"sitz der gesellschaft|ust-?id|steuernummer|vorstand|aufsichtsrat)",
+    r"sitz der gesellschaft|ansehen|anzeigen|herunterladen|hier klicken|ust-?id|steuernummer|vorstand|aufsichtsrat)",
     re.IGNORECASE,
 )
 # Headings of recommendation blocks ("Kunden kauften auch …") – everything
@@ -196,6 +198,7 @@ _SUBJECT_PREFIX_SHOP = re.compile(r"^(?P<shop>[^:]{2,40}):\s")
 
 def _clean_shop(value: str) -> str:
     value = re.sub(r"\s*\((?:fällig|due)[^)]*\)?", "", value, flags=re.IGNORECASE)
+    value = re.sub(r"\s+(?:wird|wurde) \w+$", "", value, flags=re.IGNORECASE)
     return value.strip(" .,:;–—-")
 
 
@@ -384,7 +387,8 @@ def find_prices(text: str) -> list[tuple[float, tuple[int, int]]]:
     out = []
     for match in _PRICE.finditer(text):
         value = parse_amount(match.group("a") or match.group("b") or "")
-        if value is not None:
+        # larger amounts are invoice or customer numbers, not household prices
+        if value is not None and value <= MAX_PRICE:
             out.append((value, match.span()))
     return out
 

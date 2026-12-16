@@ -266,3 +266,21 @@ def test_imprint_rows_are_no_items():
     ]
     items, _ = parse_rows(rows)
     assert [i.name for i in items] == ["Seidentuch Carré 90"]
+
+
+def test_huge_numbers_and_link_rows_are_no_prices():
+    rows = [["Rechnung ansehen", "4.589.564"], ["Wasserkocher", "39,99 €"]]
+    items, _ = parse_rows(rows)
+    assert [i.name for i in items] == ["Wasserkocher"]
+
+
+def test_last_round_of_payment_mails():
+    from custom_components.smart_inventory.mail_parser import payment_shop
+
+    assert payment_shop(
+        "Zahlung für deine Bestellung bei berliner-kaffeeroesterei.de wird bearbeitet", "Klarna"
+    ) == "berliner-kaffeeroesterei.de"
+    assert not is_purchase_candidate(
+        "Die Zahlung für deine Monatsabrechnung für Mai ist in 5 Tag(en) fällig",
+        "no-reply@amazon.de",
+    )
