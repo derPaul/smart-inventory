@@ -559,8 +559,14 @@ class InventoryDB:
             ).fetchone()
         return row is not None
 
-    def clear_mail_log(self) -> None:
-        """Forget which mails were processed, so they are evaluated again."""
+    def clear_mail_log(self, sender: str | None = None) -> int:
+        """Forget which mails were processed (optionally only from one sender)."""
         with self._lock:
-            self.conn.execute("DELETE FROM mail_log")
+            if sender:
+                cur = self.conn.execute(
+                    "DELETE FROM mail_log WHERE lower(sender) LIKE ?", (f"%{sender.lower()}%",)
+                )
+            else:
+                cur = self.conn.execute("DELETE FROM mail_log")
             self.conn.commit()
+            return cur.rowcount

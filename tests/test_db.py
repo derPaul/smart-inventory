@@ -187,3 +187,11 @@ def test_duplicate_groups(db):
     assert groups[one["id"]] == ("305-99|1399.00", 2)
     assert gone["id"] not in groups
     assert [i["id"] for i in db.list_items(search="305-99")][:1]
+
+
+def test_clear_mail_log_by_sender(db):
+    for key, sender in (("a", "eBay <ebay@ebay.com>"), ("b", "Shop <order@shop.de>")):
+        db.log_mail(key, account_id="acc", subject="Bestellung", sender=sender,
+                    mail_date=None, result="heuristic", item_count=1)
+    assert db.clear_mail_log("EBAY") == 1
+    assert [r["message_key"] for r in db.mail_log()] == ["b"]

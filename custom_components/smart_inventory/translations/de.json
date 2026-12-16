@@ -325,6 +325,10 @@
         "forget_processed": {
           "name": "Verarbeitete Mails vergessen",
           "description": "Wertet auch bereits verarbeitete Mails erneut aus (z. B. nach verbesserten Regeln). Vorher unbestätigte E-Mail-Artikel verwerfen, sonst können Duplikate entstehen."
+        },
+        "forget_sender": {
+          "name": "Mails eines Absenders vergessen",
+          "description": "Wertet nur Mails erneut aus, deren Absender diesen Text enthält (z. B. ebay)."
         }
       }
     }

@@ -149,7 +149,9 @@ _RECOMMENDATIONS = re.compile(
     r"customers who (bought|viewed)|recommended for you|you might also like|"
     r"weiter einkaufen|wir freuen uns auf (ihren|deinen|euren) nächsten besuch|"
     r"(top-?)?angebote (des tages )?für (sie|dich)|(dein|ihr) einkaufswagen|"
-    r"angebote des tages|auf artikel bezogen|die (du|sie) angesehen (hast|haben))",
+    r"angebote des tages|auf artikel bezogen|die (du|sie) angesehen (hast|haben)|"
+    r"beliebt und passend|anzeigen passend zu|passend zu (ihren|deinen) interessen|"
+    r"weitere artikel des verkäufers|^\W*(sofort-kaufen|oder preisvorschlag)\W*$)",
     re.IGNORECASE,
 )
 # The grand total of an order; product rows after it are advertising.

@@ -439,6 +439,30 @@ def test_amazon_2022_real_cell_structure():
     assert total == 155.0
 
 
+def test_ebay_recommendation_cards_are_ads():
+    rows = [[r] for r in [
+        "Hallo waterboy, verfolgen Sie den Sendungsstatus Ihrer Bestellung!",
+        "Einzelheiten zu Ihrem Kauf",
+        "Ubiquiti UniFi Dream Machine Special Edition - Netzwerk-Verwaltungsgerät",
+    ]] + [["Preis:", "EUR 500,00"], ["Bestellnummer:", "02-13551-18710"]] + [[r] for r in [
+        "Status prüfen",
+        "Beliebt und passend zu Ihren Interessen", "FAST AUSVERKAUFT",
+        "UbiQuiti UniFi Dream Mac…", "EUR 542,90", "Sofort-Kaufen", "Gewerblich",
+        "Anzeigen passend zu Ihrem Kauf", "FRITZ!Box 5690…", "EUR 319,00", "Sofort-Kaufen",
+    ]]
+    items, _ = parse_rows(rows)
+    assert [(i.name, i.price) for i in items] == [
+        ("Ubiquiti UniFi Dream Machine Special Edition - Netzwerk-Verwaltungsgerät", 500.0)
+    ]
+
+
+def test_ebay_ads_without_heading_stop_at_buy_now():
+    rows = [[r] for r in ["Philips Hue Wh…", "EUR 119,99", "Oder Preisvorschlag",
+                          "Philips Hue Re…", "EUR 117,98", "Sofort-Kaufen"]]
+    items, _ = parse_rows(rows)
+    assert len(items) <= 1
+
+
 def test_rows_after_grand_total_are_ads():
     items, total = parse_rows([
         ["Akku-Staubsauger X5", "249,00 €"],

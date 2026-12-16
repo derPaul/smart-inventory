@@ -197,3 +197,7 @@ scan_email:
       advanced: true
       selector:
         boolean:
+    forget_sender:
+      advanced: true
+      selector:
+        text:

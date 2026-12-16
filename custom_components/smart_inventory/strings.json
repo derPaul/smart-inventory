@@ -325,6 +325,10 @@
         "forget_processed": {
           "name": "Forget processed mails",
           "description": "Evaluates already processed mails again (e.g. after improved rules). Discard unconfirmed e-mail items first to avoid duplicates."
+        },
+        "forget_sender": {
+          "name": "Forget mails of a sender",
+          "description": "Re-evaluates only mails whose sender contains this text (e.g. ebay)."
         }
       }
     }
