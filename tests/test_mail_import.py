@@ -462,3 +462,16 @@ async def test_placeholder_without_total_needs_no_min_price(hass: HomeAssistant,
     entry = await _setup(hass, tmp_path, [_account()], {"min_price": 30})
     await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
     assert await entry.runtime_data.async_list() == []
+
+
+async def test_repeated_product_from_same_shop_is_suggested_once(hass: HomeAssistant, tmp_path):
+    body = "Bestellung {no}\r\n\r\n1 x Akku-Staubsauger X5    249,00 EUR"
+    FakeIMAP.mailboxes["INBOX"] = {
+        1: _mail("Ihre Bestellung bei MyShop", "MyShop <order@myshop.de>",
+                 body.format(no="12345"), "r1@x"),
+        2: _mail("Ihre Bestellung bei MyShop", "MyShop <order@myshop.de>",
+                 body.format(no="67890"), "r2@x"),
+    }
+    entry = await _setup(hass, tmp_path, [_account()])
+    await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
+    assert len(await entry.runtime_data.async_list()) == 1

@@ -501,6 +501,16 @@ class InventoryDB:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def has_open_suggestion(self, source: str, shop: str | None, name: str) -> bool:
+        """True if an unconfirmed item with this shop and name already exists."""
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT 1 FROM items WHERE source = ? AND status = ?"
+                " AND IFNULL(shop, '') = ? AND lower(name) = lower(?) LIMIT 1",
+                (source, "pending", shop or "", name),
+            ).fetchone()
+        return row is not None
+
     def clear_mail_log(self) -> None:
         """Forget which mails were processed, so they are evaluated again."""
         with self._lock:

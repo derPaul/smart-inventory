@@ -352,6 +352,12 @@ class MailImporter:
     async def _create(
         self, mail: PurchaseMail, item: ParsedItem, key: str, placeholder: bool = False
     ) -> int:
+        if not placeholder and await self.hass.async_add_executor_job(
+            self.manager.db.has_open_suggestion, SOURCE_EMAIL, mail.shop, item.name
+        ):
+            # the same product from the same shop is already waiting for review –
+            # typically a "recently viewed" block repeated in every order mail
+            return 0
         suffix = "placeholder" if placeholder else _norm_name(item.name)
         prefix = _order_prefix(mail)
         ref = f"{prefix}{suffix}" if prefix else f"{key}|{suffix}"

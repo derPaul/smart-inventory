@@ -214,3 +214,22 @@ def test_discount_and_sum_rows_are_no_items():
     items, total = parse_rows(rows)
     assert [i.name for i in items] == ["Sneaker Air"]
     assert total == 55.96
+
+
+def test_items_after_grand_total_are_ignored():
+    rows = [
+        ["LG OLED55CX9LA Fernseher", "1.399,00 €"],
+        ["Zwischensumme", "1.399,00 €"],
+        ["Versand", "0,00 €"],
+        ["Gesamtbetrag", "1.399,00 €"],
+        ["Philips Hue Bewegungssensor", "34,95 €"],
+    ]
+    items, total = parse_rows(rows)
+    assert [i.name for i in items] == ["LG OLED55CX9LA Fernseher"]
+    assert total == 1399.0
+
+
+def test_total_before_items_still_parses():
+    rows = [["Bestellsumme", "59,90 €"], ["Akku-Bohrschrauber", "59,90 €"]]
+    items, total = parse_rows(rows)
+    assert [i.name for i in items] == ["Akku-Bohrschrauber"]

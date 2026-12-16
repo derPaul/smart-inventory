@@ -137,6 +137,12 @@ _RECOMMENDATIONS = re.compile(
     r"customers who (bought|viewed)|recommended for you|you might also like)",
     re.IGNORECASE,
 )
+# The grand total of an order; product rows after it are advertising.
+_GRAND_TOTAL = re.compile(
+    r"(gesamt(betrag|summe|preis)|rechnungs(betrag|summe)|endbetrag|end ?summe|"
+    r"bestellsumme|zu zahlen|(?<!zwischen)summe\b|(?<!sub)\btotal\b|grand total)",
+    re.IGNORECASE,
+)
 _LABEL_ONLY = re.compile(
     r"^(artikel|produkt|beschreibung|bezeichnung|menge|anzahl|stück|preis|"
     r"einzelpreis|gesamtpreis|item|product|qty|quantity|price|pos\.?|"
@@ -595,6 +601,8 @@ def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
         if _NON_ITEM.search(text):
             if prices and re.search(r"gesamt|summe|total|betrag", text, re.IGNORECASE):
                 total = max(prices) if total is None else max(total, max(prices))
+                if items and _GRAND_TOTAL.search(text):
+                    break
             # a "Menge: 2" style row is fine, a totals row resets the context
             if not prices:
                 pending_name = None
