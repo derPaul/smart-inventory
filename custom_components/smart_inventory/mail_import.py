@@ -103,6 +103,23 @@ def _html_excerpt(raw: bytes, around: str | None) -> str | None:
     return html[max(0, pos - 1500) : pos + 2500] if pos >= 0 else None
 
 
+def _html_cells(raw: bytes, around: str | None) -> list[str] | None:
+    """The HTML rows near `around` as repr() – shows hidden characters."""
+    if not around:
+        return None
+    from email import message_from_bytes, policy  # noqa: PLC0415
+
+    from .mail_parser import _bodies, html_to_rows  # noqa: PLC0415
+
+    html = _bodies(message_from_bytes(raw, policy=policy.default))[0]
+    rows = html_to_rows(html) if html else []
+    hits = [i for i, row in enumerate(rows) if around.lower() in " ".join(row).lower()]
+    if not hits:
+        return [f"{len(rows)} rows, no match"]
+    start = max(0, hits[0] - 15)
+    return [repr(row) for row in rows[start:hits[0] + 15]]
+
+
 class MailImporter:
     """Runs the e-mail import for all mail account subentries."""
 
@@ -236,6 +253,7 @@ class MailImporter:
             for folder, raw in found:
                 mail = await self.hass.async_add_executor_job(parse_message, raw)
                 html = await self.hass.async_add_executor_job(_html_excerpt, raw, html_around)
+                cells = await self.hass.async_add_executor_job(_html_cells, raw, html_around)
                 out.append(
                     {
                         "account": account.title,
@@ -254,6 +272,7 @@ class MailImporter:
                         "version": VERSION,
                         "rows": mail.text,
                         "html": html,
+                        "cells": cells,
                     }
                 )
         return out
