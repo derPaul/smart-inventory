@@ -104,7 +104,9 @@ _FORWARD = re.compile(r"^\s*(fwd?|wg|aw|re|tr)\s*:", re.IGNORECASE)
 _NOT_A_PURCHASE = re.compile(
     r"noch nicht abgeschlossen|passendes zubehör|zubehör zu deine|"
     r"(dein|ihr|im) warenkorb|warenkorb wartet|etwas vergessen|"
-    r"bestellung abschließen|jetzt bestellen|letzte chance",
+    r"bestellung abschließen|jetzt bestellen|letzte chance|"
+    r"passend zu (ihrer|deiner|ihrem|deinem) (letzten )?(bestellung|einkauf|kauf)|"
+    r"unser tipp|schon gesehen\?|rabatt auf (deine|ihre) bestellung",
     re.IGNORECASE,
 )
 
@@ -151,9 +153,11 @@ _RECOMMENDATIONS = re.compile(
     r"(top-?)?angebote (des tages )?für (sie|dich)|(dein|ihr) einkaufswagen|"
     r"angebote des tages|auf artikel bezogen|die (du|sie) angesehen (hast|haben)|"
     r"beliebt und passend|anzeigen passend zu|passend zu (ihren|deinen) interessen|"
-    r"weitere artikel des verkäufers|^\W*(sofort-kaufen|oder preisvorschlag)\W*$)",
+    r"weitere artikel des verkäufers|weitere .{0,15}angebote|angebote, die (ihnen|dir) gefallen|"
+    r"ein tipp für (sie|dich)|diesen verkäufer speichern|erfahren sie es als erster|^\W*(sofort-kaufen|oder preisvorschlag)\W*$)",
     re.IGNORECASE,
 )
+_ITEM_TOTAL = re.compile(r"^\W*(ins)?gesamt:\s*(eur|€)", re.IGNORECASE)
 # The grand total of an order; product rows after it are advertising.
 _GRAND_TOTAL = re.compile(
     r"(gesamt(betrag|summe|preis)|rechnungs(betrag|summe)|endbetrag|end ?summe|"
@@ -164,7 +168,7 @@ _GRAND_TOTAL = re.compile(
 # price (Amazon: "Versand durch Amazon | EUR 150,00") belongs to that product.
 _ITEM_META = re.compile(
     r"^\W*(verkauft von|verkauf durch|versand durch|versendet von|zustand|menge|"
-    r"anzahl|lieferung durch|sold by|condition)\b",
+    r"anzahl|lieferung durch|lieferzeit|lieferbar|sofort lieferbar|sold by|condition)\b",
     re.IGNORECASE,
 )
 # A new order section: "Bestellung #" (number in the next row), a number row.
@@ -713,6 +717,24 @@ def _item_price(prices: list[float], quantity: int) -> float | None:
     return prices[0]
 
 
+_BARE_LABEL = re.compile(r"^[\w .()/-]{1,25}:$")
+
+
+def _join_labels(cell: str) -> str:
+    """"Farbe:" on one line and "Karbon" on the next become "Farbe: Karbon"."""
+    lines = [ln.strip() for ln in cell.split("\n") if ln.strip()]
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        if _BARE_LABEL.match(lines[i]) and i + 1 < len(lines) and not _BARE_LABEL.match(lines[i + 1]):
+            out.append(f"{lines[i]} {lines[i + 1]}")
+            i += 2
+        else:
+            out.append(lines[i])
+            i += 1
+    return "\n".join(out)
+
+
 def _explode(rows: list[list[str]]) -> list[list[str]]:
     """Split cells holding several lines (<br>, <p> inside a <td>).
 
@@ -725,6 +747,10 @@ def _explode(rows: list[list[str]]) -> list[list[str]]:
     """
     out: list[list[str]] = []
     for cells in rows:
+        if not any("\n" in c for c in cells):
+            out.append(cells)
+            continue
+        cells = [_join_labels(c) for c in cells]
         if not any("\n" in c for c in cells):
             out.append(cells)
             continue
@@ -766,7 +792,8 @@ def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
         text = " ".join(cells)
         if _RECOMMENDATIONS.search(text):
             break
-        prices = [p for p, _ in find_prices(text)]
+        # per cell: "Menge: 2 | 779,90 €" must not read as 2.779,90 €
+        prices = [p for cell in cells for p, _ in find_prices(cell)]
         new_section = not prices and (_ORDER_NO.search(text) or _ORDER_HEADER.match(text))
         if not closed and new_section:
             section_start = len(items)
@@ -790,6 +817,9 @@ def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
                 pending_name = pending_qty = None
             continue
         if _NON_ITEM.search(text):
+            # old eBay layout: title row, then "Gesamt: EUR 27,99" for that item
+            if prices and pending_name and not items and _ITEM_TOTAL.match(text):
+                items.append(ParsedItem(name=pending_name, price=max(prices), quantity=pending_qty or 1))
             if prices and re.search(r"gesamt|summe|total|betrag", text, re.IGNORECASE):
                 total = max(prices) if total is None else max(total, max(prices))
                 if _GRAND_TOTAL.search(text):

@@ -102,6 +102,10 @@ def test_parse_amount(text, value):
         ("Geschenk für Deine letzte Bestellung", False),
         ("Hoppla, deine Bestellung ist noch nicht abgeschlossen", False),
         ("Passendes Zubehör zu deiner letzten Bestellung", False),
+        ("Passend zu Ihrer letzten Bestellung: Smart Home sinnvoll erweitern", False),
+        ("💧 Schon gesehen? Unser Tipp passend zu Ihrer Bestellung", False),
+        ("Bis zu 43 % Osterrabatt auf Deine Bestellung", False),
+        ("Bestellbestätigung Nr. 4305674", True),
         ("", False),
     ],
 )
@@ -558,3 +562,60 @@ def test_shop_name_without_trailing_dash_and_sane_quantity():
     assert shop_from_sender("OTTO – Kundenservice", "info@service.otto.de") == "OTTO"
     items, _ = parse_rows([["Espresso Bohnen 1kg", "61", "30,75 €"]])
     assert items[0].quantity == 1
+
+
+def test_tink_2020_name_above_delivery_time():
+    rows = [
+        ["Lieferadresse:\nHerr Max Muster\nMusterweg 1", "Bestellnummer:\n4305674\nBestelldatum:\n24.07.2020"],
+        ["Artikel", "Preis"],
+        [
+            "Google Nest Hub - Smart Display mit Sprachsteuerung\nFarbe:\nKarbon\nMenge:1\n"
+            "Lieferzeit: 1-3 Werktage",
+            "129,00 €",
+        ],
+        ["Zahlungsart", "PayPal"],
+        ["Versandkosten", "0,00 €"],
+        ["Rabatt (Vattenfall, ABC)", "-80,00 €"],
+        ["Gesamtbetrag", "49,00 €"],
+    ]
+    items, total = parse_rows(rows)
+    assert [(i.name, i.price, i.quantity) for i in items] == [
+        ("Google Nest Hub - Smart Display mit Sprachsteuerung", 129.0, 1)
+    ]
+    assert total == 49.0
+
+
+def test_quantity_cell_is_not_part_of_the_price():
+    rows = [
+        ["Artikel"],
+        ["Philips Hue Flux Gradient Outdoor Lightstrip - 5m\nFarbe:\nWeiß\nMenge: 1", "119,95 €"],
+        ["Eve Shutter Switch Matter - 6er-Set"],
+        ["Menge: 2", "779,90 €"],
+        ["Gesamtbetrag", "893,85 €"],
+    ]
+    items, _ = parse_rows(rows)
+    assert [(i.name, i.price, i.quantity) for i in items] == [
+        ("Philips Hue Flux Gradient Outdoor Lightstrip - 5m", 119.95, 1),
+        ("Eve Shutter Switch Matter - 6er-Set", 389.95, 2),
+    ]
+
+
+def test_old_ebay_layout_wow_offers_are_ads():
+    rows = [
+        ["Hallo kaeufer, Ihre Bestellung wird versendet!"],
+        ["WESTWING Samt - Tischleuchte Frida Hellgrau Leuchte Lampe..."],
+        ["WESTWING Samt - Tischleuchte Frida Hellgrau Leuchte Lampe Tischlampe"],
+        ["Gesamt: EUR 47,99"],
+        ["Bestellnummer: 01-04645-42350"],
+        ["Verkäufer: made_by_jk(1,427)"],
+        ["Diesen Verkäufer speichern"],
+        ["Ein Tipp für Sie"],
+        ["Weitere WOW! Angebote, die Ihnen gefallen könnten"],
+        ["LUXO L-1 Schreibtischlampe Sc…"],
+        ["EUR 104,13"],
+        ["Kostenloser Versand"],
+    ]
+    items, total = parse_rows(rows)
+    assert [(i.name, i.price) for i in items] == [
+        ("WESTWING Samt - Tischleuchte Frida Hellgrau Leuchte Lampe Tischlampe", 47.99)
+    ]
