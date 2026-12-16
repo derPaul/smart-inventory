@@ -207,6 +207,7 @@ async def ws_resolve_duplicates(hass, connection, msg):
         vol.Required("type"): f"{DOMAIN}/mail_debug",
         vol.Required("query"): vol.All(str, vol.Length(min=3, max=200)),
         vol.Optional("limit", default=3): vol.All(int, vol.Range(min=1, max=10)),
+        vol.Optional("html_around"): str,
     }
 )
 @websocket_api.require_admin
@@ -215,7 +216,7 @@ async def ws_resolve_duplicates(hass, connection, msg):
 async def ws_mail_debug(hass, connection, msg):
     """Diagnostics: how are the mails containing a text parsed?"""
     importer = get_manager(hass).importer
-    result = await importer.async_debug(msg["query"], msg["limit"]) if importer else []
+    result = await importer.async_debug(msg["query"], msg["limit"], msg.get("html_around")) if importer else []
     connection.send_result(msg["id"], {"mails": result})
 
 

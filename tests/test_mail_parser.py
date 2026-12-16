@@ -319,3 +319,111 @@ def test_field_rows_are_no_items(row):
 def test_html_remnants_in_rows_are_cleaned():
     items, _ = parse_rows([["<td>Akku-Staubsauger X5</td>", "249,00 €"]])
     assert [i.name for i in items] == ["Akku-Staubsauger X5"]
+
+
+def _amazon(subject, html):
+    return (
+        "From: Amazon.de <bestellbestaetigung@amazon.de>\r\n"
+        f"Subject: {subject}\r\nMessage-ID: <amz@x>\r\n"
+        "Date: Sun, 30 Oct 2022 10:00:00 +0100\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n\r\n" + html
+    ).encode()
+
+
+def test_amazon_2022_seller_row_price_and_ads():
+    from custom_components.smart_inventory.mail_parser import parse_message
+
+    mail = parse_message(_amazon(
+        'Ihre Amazon.de Bestellung von "CASH-MERE.CH 100% Kaschmir..." und 1 andere(r) Artikel.',
+        "<p>Bestellbestätigung Bestellung # 304-3118565-8196315</p>"
+        "<table><tr><td>Endbetrag inkl. USt.:</td><td>EUR 150,00</td></tr></table>"
+        "<p>CASH-MERE.CH 100% Kaschmir Damen Yogahose (Schwarz, M)</p>"
+        "<p>Zustand: Neu</p><p>Verkauft von: CASH-MERE</p>"
+        "<table><tr><td>Versand durch Amazon</td><td>EUR 150,00</td></tr></table>"
+        "<p>Wir freuen uns auf Ihren nächsten Besuch!</p><p>Amazon.de</p>"
+        "<p>Weiter einkaufen</p>"
+        "<p>LAMO Manufaktur Wandregal Holz...</p><p>41,99 €</p>"
+        "<p>2022 Apple MacBook Air Laptop mit M2...</p><p>1.577,98 €</p>",
+    ))
+    assert [(i.name, i.price) for i in mail.items] == [
+        ("CASH-MERE.CH 100% Kaschmir Damen Yogahose (Schwarz, M)", 150.0)
+    ]
+    assert mail.order_number == "304-3118565-8196315"
+
+
+def test_amazon_2020_only_ads_falls_back_to_nothing():
+    from custom_components.smart_inventory.mail_parser import parse_message
+
+    mail = parse_message(_amazon(
+        "Ihre Amazon.de Bestellung # 305-9925133-7245935 von 2-Artikeln",
+        "<table><tr><td>Zwischensumme:</td><td>EUR 33,61</td></tr>"
+        "<tr><td>Gutschein eingelöst:</td><td>-EUR 15,32</td></tr>"
+        "<tr><td>Endbetrag inkl. USt.:</td><td>EUR 23,67</td></tr></table>"
+        "<p>Wir freuen uns auf Ihren nächsten Besuch!</p><p>Amazon.de</p>"
+        "<p>Top-Angebote für Sie</p>"
+        "<p>LG OLED55CX9LA 139 cm OLED Fernseher (4K, Dual...</p><p>EUR 1.603,99</p>",
+    ))
+    assert mail.items == []
+
+
+def test_amazon_shipping_mail_order_number_with_hash():
+    from custom_components.smart_inventory.mail_parser import parse_message
+
+    mail = parse_message(_amazon(
+        'Ihre Amazon.de-Bestellung mit "CASH-MERE.CH 100% Kaschmir..." wurde versandt!',
+        "<p>Versandbestätigung Bestellnummer: #304-3118565-8196315</p>"
+        "<p>Bestellübersicht</p>"
+        "<p>CASH-MERE.CH 100% Kaschmir Damen Yogahose (Schwarz, M)</p>"
+        "<table><tr><td>Verkauft von: CASH-MERE</td><td>EUR 150,00</td></tr></table>"
+        "<p>Weiter einkaufen</p><p>AceList Wandregal Holz...</p><p>27,79 €</p>",
+    ))
+    assert mail.order_number == "304-3118565-8196315"
+    assert [(i.name, i.price) for i in mail.items] == [
+        ("CASH-MERE.CH 100% Kaschmir Damen Yogahose (Schwarz, M)", 150.0)
+    ]
+
+
+def test_amazon_2026_layout_superscript_cents():
+    from custom_components.smart_inventory.mail_parser import parse_message
+
+    def item(name, seller, euro, cent):
+        return (f"<p>{name}</p><p>Verkauf durch {seller}</p><p>Zustand: Neu</p>"
+                f"<p>Menge: 1</p><p>{euro}<sup>{cent}</sup>€</p>")
+
+    mail = parse_message(_amazon(
+        "Bestellt: „ANPEAC Shape Sorter...“ und 2 weitere Artikel",
+        "<p>Bestellnr. \u202b028-2293458-0317148</p>"
+        + item("Lulubug Plüsch Notizbuch A5 Tageb...", "Bell Trade", "8", "99")
+        + item("ANPEAC Shape Sorter Spielzeug mit...", "QZMTOY", "19", "99")
+        + "<table><tr><td>Summe</td><td>28.98€</td></tr></table>",
+    ))
+    assert mail.order_number == "028-2293458-0317148"
+    assert [(i.name, i.price) for i in mail.items] == [
+        ("Lulubug Plüsch Notizbuch A5 Tageb", 8.99),
+        ("ANPEAC Shape Sorter Spielzeug mit", 19.99),
+    ]
+
+
+def test_subject_product_replaces_unrelated_items():
+    from custom_components.smart_inventory.mail_parser import parse_message, subject_product
+
+    assert subject_product('Bestellung von 2 x "Venchi Tafel Cremino 1878..." und 1') == (
+        "Venchi Tafel Cremino 1878"
+    )
+    mail = parse_message(_amazon(
+        'Ihre Amazon.de Bestellung von "Bosch Akku-Bohrschrauber GSR 12V..."',
+        "<table><tr><td>Endbetrag inkl. USt.:</td><td>EUR 89,00</td></tr></table>"
+        "<p>Ganz anderes Produkt aus Werbung</p><p>1.299,00 €</p>",
+    ))
+    assert mail.method == "subject"
+    assert [(i.name, i.price) for i in mail.items] == [
+        ("Bosch Akku-Bohrschrauber GSR 12V", 89.0)
+    ]
+
+
+def test_shop_name_without_trailing_dash_and_sane_quantity():
+    from custom_components.smart_inventory.mail_parser import shop_from_sender
+
+    assert shop_from_sender("OTTO – Kundenservice", "info@service.otto.de") == "OTTO"
+    items, _ = parse_rows([["Espresso Bohnen 1kg", "61", "30,75 €"]])
+    assert items[0].quantity == 1

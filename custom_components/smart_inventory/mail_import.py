@@ -87,6 +87,22 @@ def _order_prefix(mail: PurchaseMail) -> str | None:
     return f"{_sender_domain(mail.sender_address)}|{mail.order_number.lower()}|"
 
 
+def _html_excerpt(raw: bytes, around: str | None) -> str | None:
+    """Part of a mail's HTML around a text (diagnostics only)."""
+    if not around:
+        return None
+    import email
+    from email import policy
+
+    msg = email.message_from_bytes(raw, policy=policy.default)
+    part = msg.get_body(preferencelist=("html",))
+    if part is None:
+        return None
+    html = part.get_content()
+    pos = html.find(around)
+    return html[max(0, pos - 1500) : pos + 2500] if pos >= 0 else None
+
+
 class MailImporter:
     """Runs the e-mail import for all mail account subentries."""
 
@@ -186,7 +202,9 @@ class MailImporter:
             self._chain_new_items = 0
         return summary
 
-    async def async_debug(self, query: str, limit: int = 3) -> list[dict[str, Any]]:
+    async def async_debug(
+        self, query: str, limit: int = 3, html_around: str | None = None
+    ) -> list[dict[str, Any]]:
         """Find mails containing query and show how they are parsed (read-only)."""
         out: list[dict[str, Any]] = []
         for account in self.accounts:
@@ -216,6 +234,7 @@ class MailImporter:
                 continue
             for folder, raw in found:
                 mail = await self.hass.async_add_executor_job(parse_message, raw)
+                html = await self.hass.async_add_executor_job(_html_excerpt, raw, html_around)
                 out.append(
                     {
                         "account": account.title,
@@ -231,6 +250,7 @@ class MailImporter:
                             for i in mail.items
                         ],
                         "rows": mail.text,
+                        "html": html,
                     }
                 )
         return out

@@ -36,6 +36,7 @@ const MAIL_RESULTS = {
   placeholder: "Platzhalter angelegt",
   none: "Keine Artikel gefunden",
   below_min_price: "Nur Artikel unter dem Mindestpreis",
+  subject: "Artikel aus dem Betreff übernommen",
 };
 
 const esc = (value) =>

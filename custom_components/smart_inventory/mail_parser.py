@@ -116,7 +116,7 @@ MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
 
 # Row keywords that mark totals, fees etc. – never a product.
 _NON_ITEM = re.compile(
-    r"(zwischensumme|summe\b|gesamt|\d+ ?% ?extra|verkauft von|versandt von|\btotal|subtotal|versand|lieferung\b|"
+    r"(zwischensumme|summe\b|gesamt|angebote? des tages|\d+ ?% ?extra|verkauft von|versandt von|\btotal|subtotal|versand|lieferung\b|"
     r"liefer(kosten|gebühr)|porto|\bmwst|\bust\b|\b(mehrwert|umsatz)?steuer\b|\btax\b|"
     r"rabatt|gutschein|coupon|discount|ersparnis|sie sparen|zahlung|bezahlt|"
     r"betrag|shipping|handling|pfand|bestell(nummer|nr|datum|ung)|"
@@ -139,13 +139,23 @@ _RECOMMENDATIONS = re.compile(
     r"basierend auf (deinem|ihrem|deinen|ihren)|inspiriert von|"
     r"ähnliche (artikel|produkte)|(entdecke|entdecken sie) (mehr|weitere)|"
     r"weitere (artikel|produkte|angebote)|"
-    r"customers who (bought|viewed)|recommended for you|you might also like)",
+    r"customers who (bought|viewed)|recommended for you|you might also like|"
+    r"weiter einkaufen|wir freuen uns auf (ihren|deinen|euren) nächsten besuch|"
+    r"(top-?)?angebote (des tages )?für (sie|dich)|(dein|ihr) einkaufswagen|"
+    r"angebote des tages)",
     re.IGNORECASE,
 )
 # The grand total of an order; product rows after it are advertising.
 _GRAND_TOTAL = re.compile(
     r"(gesamt(betrag|summe|preis)|rechnungs(betrag|summe)|endbetrag|end ?summe|"
     r"bestellsumme|zu zahlen|(?<!zwischen)summe\b|(?<!sub)\btotal\b|grand total)",
+    re.IGNORECASE,
+)
+# Rows describing the product above them – seller, condition, quantity. Their
+# price (Amazon: "Versand durch Amazon | EUR 150,00") belongs to that product.
+_ITEM_META = re.compile(
+    r"^\W*(verkauft von|verkauf durch|versand durch|versendet von|zustand|menge|"
+    r"anzahl|lieferung durch|sold by|condition)\b",
     re.IGNORECASE,
 )
 _LABEL_ONLY = re.compile(
@@ -170,7 +180,7 @@ _QTY = re.compile(
 _ORDER_NO = re.compile(
     r"(?:bestell(?:ung)?(?:nummer|[\s-]*nr\.?)|auftrags?(?:nummer|[\s-]*nr\.?)|"
     r"order\s*(?:number|no\.?|nr\.?|id|#)|rechnungs(?:nummer|[\s-]*nr\.?)|"
-    r"bestellung)\s*[:#]?\s*(?P<no>(?=[A-Z0-9\-/]{0,30}\d)[A-Z0-9][A-Z0-9\-/]{4,30})\b",
+    r"bestellung)\s*[:#\s]*(?P<no>(?=[A-Z0-9\-/]{0,30}\d)[A-Z0-9][A-Z0-9\-/]{4,30})\b",
     re.IGNORECASE,
 )
 
@@ -263,8 +273,11 @@ class PurchaseMail:
 # --------------------------------------------------------------------------
 # Header helpers
 # --------------------------------------------------------------------------
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u034f\u00ad]")
+
+
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", text or "").strip()
+    return re.sub(r"\s+", " ", _INVISIBLE.sub("", text or "")).strip()
 
 
 _EMAIL = re.compile(r"[\w.+%-]+@[\w-]+(?:\.[\w-]+)+")
@@ -350,7 +363,7 @@ def shop_from_sender(name: str, address: str) -> str | None:
         r"promotion|newsletter|news)\b",
         re.IGNORECASE,
     )
-    cleaned = _norm(generic.sub("", name)).strip(" -|:,{}()[]")
+    cleaned = _norm(generic.sub("", name)).strip(" -–—|:,{}()[]")
     if cleaned and "@" not in cleaned:
         return cleaned
     domain = address.rsplit("@", 1)[-1].lower() if "@" in address else ""
@@ -412,6 +425,7 @@ class _RowExtractor(HTMLParser):
         self._stack: list[list[list[str]]] = []  # open rows -> cells -> parts
         self._loose: list[str] = []
         self._skip = 0
+        self._sup = False
 
     # loose text handling
     def _flush_loose(self) -> None:
@@ -424,6 +438,9 @@ class _RowExtractor(HTMLParser):
         if tag in ("script", "style", "head", "title"):
             self._skip += 1
             return
+        if tag == "sup":
+            # "5<sup>94</sup> €" – cents written as superscript
+            self._sup = True
         if tag == "tr":
             if not self._stack:
                 self._flush_loose()
@@ -460,6 +477,16 @@ class _RowExtractor(HTMLParser):
     def handle_data(self, data):
         if self._skip:
             return
+        if self._sup:
+            self._sup = False
+            before = "".join(
+                self._stack[-1][-1] if self._stack and self._stack[-1] else self._loose
+            )
+            if re.fullmatch(r"\s*\d{2}\s*", data) and re.search(r"\d\s*$", before):
+                data = "," + data.strip()
+                if not self._stack:
+                    self._loose[-1] = self._loose[-1].rstrip() + data
+                    return
         if self._stack:
             row = self._stack[-1]
             if not row:
@@ -680,6 +707,17 @@ def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
         if _RECOMMENDATIONS.search(text):
             break
         prices = [p for p, _ in find_prices(text)]
+        if _ITEM_META.match(text):
+            quantity = _quantity(text)
+            if quantity and pending_name:
+                pending_qty = quantity
+            if prices and pending_name:
+                qty = pending_qty or 1
+                items.append(
+                    ParsedItem(name=pending_name, price=_item_price(prices, qty), quantity=qty)
+                )
+                pending_name = pending_qty = None
+            continue
         if _NON_ITEM.search(text):
             if prices and re.search(r"gesamt|summe|total|betrag", text, re.IGNORECASE):
                 total = max(prices) if total is None else max(total, max(prices))
@@ -694,7 +732,8 @@ def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
             # quantity in its own column ("1 | Name | 2 | 9,99 €"); the last
             # bare number wins so a leading position column is ignored.
             bare = [int(c) for c in cells if re.fullmatch(r"\d{1,3}", c.strip())]
-            if bare and 0 < bare[-1] < 1000:
+            # a bare number above 50 is an article/position number, not a quantity
+            if bare and 0 < bare[-1] <= 50:
                 quantity = bare[-1]
         name = _name_from_cells(cells)
         if prices and name:
@@ -770,6 +809,46 @@ def _parse_date(value: Any) -> date | None:
         return None
 
 
+# A product quoted in the subject: Amazon 'Bestellung von "Name..." und 1 andere(r)'
+_SUBJECT_PRODUCT = re.compile(r"[\"„“»]\s*(?:\d+\s*[x×]\s*)?([^\"„“”«]{6,}?)\s*(?:\.{2,}|…)?\s*[\"“”«]")
+_MORE_ITEMS = re.compile(r"\bund\s+\d+\s+(?:andere|weitere)|\band\s+\d+\s+more", re.IGNORECASE)
+
+
+def _key(text: str) -> str:
+    return re.sub(r"[^a-z0-9äöüß]", "", text.lower())
+
+
+def subject_product(subject: str) -> str | None:
+    """The product name a subject quotes, if any."""
+    match = _SUBJECT_PRODUCT.search(subject)
+    if not match:
+        return None
+    name = clean_name(match.group(1))
+    return name if _looks_like_name(name) else None
+
+
+def _check_against_subject(result: "PurchaseMail") -> None:
+    """Drop advertising when the subject names what was really bought.
+
+    Shops like Amazon quote the (first) ordered product in the subject. If none
+    of the parsed items matches it, the parsed items came from an advertising
+    block – use the product from the subject instead.
+    """
+    quoted = subject_product(result.subject)
+    if not quoted:
+        return
+    prefix = _key(quoted)[:18]
+    if any(
+        _key(item.name).startswith(prefix) or prefix.startswith(_key(item.name)[:18])
+        for item in result.items
+        if len(_key(item.name)) >= 6
+    ):
+        return
+    single = not _MORE_ITEMS.search(result.subject)
+    result.items = [ParsedItem(name=quoted, price=result.total if single else None)]
+    result.method = "subject"
+
+
 def parse_message(raw: bytes) -> PurchaseMail:
     msg = email.message_from_bytes(raw, policy=policy.default)
     subject = _norm(header(msg, "Subject"))
@@ -828,4 +907,5 @@ def parse_message(raw: bytes) -> PurchaseMail:
     result.items = items
     result.total = total
     result.method = "heuristic" if items else "none"
+    _check_against_subject(result)
     return result
