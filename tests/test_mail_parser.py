@@ -91,6 +91,10 @@ def test_parse_amount(text, value):
         ("Ihre Bestellung wurde storniert", False),
         ("Rücksendung erhalten – Bestellung 123", False),
         ("Newsletter Dezember", False),
+        ("Spare 10% bei deinen nächsten 5 Bestellungen", False),
+        ("Köstliche Angebote für deine nächsten Bestellungen 🍴", False),
+        ("Passend zu Deiner Bestellung – das könnte Dich interessieren", False),
+        ("Eine Lieferung aus der Bestellung #GMK25446 ist unterwegs", True),
         ("", False),
     ],
 )

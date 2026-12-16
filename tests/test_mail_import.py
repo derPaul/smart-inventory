@@ -278,3 +278,86 @@ async def test_ollama_unreachable_falls_back(hass: HomeAssistant, tmp_path, aioc
         DOMAIN, "scan_email", {}, blocking=True, return_response=True
     )
     assert result["new_items"] == 2  # rule-based result
+
+
+def _mail(uid_subject, sender, body, msgid, ctype="text/plain"):
+    return (
+        f"From: {sender}\r\nSubject: {uid_subject}\r\nMessage-ID: <{msgid}>\r\n"
+        f"Date: Mon, 14 Dec 2026 10:00:00 +0100\r\nContent-Type: {ctype}; charset=utf-8\r\n"
+        f"\r\n{body}\r\n"
+    ).encode()
+
+
+async def test_shipping_mails_make_no_placeholders(hass: HomeAssistant, tmp_path):
+    FakeIMAP.mailboxes["INBOX"] = {
+        1: _mail("Eine Sendung aus der Bestellung #GMK25446 ist unterwegs",
+                 "GMKtec EU <service@gmktec.com>", "Ihr Paket ist unterwegs.", "s1@x"),
+        2: _mail("Eine Lieferung aus der Bestellung #GMK25446 steht kurz vor dem Versand",
+                 "GMKtec <service@gmktec.com>", "Bald geht es los.", "s2@x"),
+        3: _mail("Bestellbestätigung #GMK25446", "GMKtec <service@gmktec.com>",
+                 "Danke fuer Ihre Bestellung #GMK25446. Gesamtbetrag: 399,00 EUR", "o1@x"),
+        4: _mail("Bestellung #GMK25446 bestätigt", "GMKtec EU <service@shop.gmktec.com>",
+                 "Danke fuer Ihre Bestellung #GMK25446. Gesamtbetrag: 399,00 EUR", "o2@x"),
+    }
+    entry = await _setup(hass, tmp_path, [_account()])
+    result = await hass.services.async_call(
+        DOMAIN, "scan_email", {}, blocking=True, return_response=True
+    )
+    assert result["new_items"] == 1  # one placeholder for the whole order
+    items = await entry.runtime_data.async_list()
+    assert [i["name"] for i in items] == ["Einkauf bei GMKtec"]
+
+    # the real order details arrive later: they replace the placeholder
+    FakeIMAP.mailboxes["INBOX"][5] = _mail(
+        "Rechnung zu Bestellung #GMK25446", "GMKtec <billing@gmktec.com>",
+        "Bestellung #GMK25446\r\n\r\n1 x GMKtec Mini PC NucBox K8    399,00 EUR\r\n", "r1@x",
+    )
+    await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
+    items = await entry.runtime_data.async_list()
+    assert [i["name"] for i in items] == ["GMKtec Mini PC NucBox K8"]
+
+
+async def test_advertising_is_ignored(hass: HomeAssistant, tmp_path):
+    FakeIMAP.mailboxes["INBOX"] = {
+        1: _mail("Spare 10% bei deinen nächsten 5 Bestellungen", "Uber One <uberone@uber.com>",
+                 "Jetzt bestellen! Pizza 9,99 EUR", "u1@x"),
+        2: _mail("Passend zu Deiner Bestellung – das könnte Dich interessieren",
+                 "tink.de <send@tink.io>", "Smarte Lampe 29,99 EUR", "t1@x"),
+    }
+    await _setup(hass, tmp_path, [_account()])
+    result = await hass.services.async_call(
+        DOMAIN, "scan_email", {}, blocking=True, return_response=True
+    )
+    assert result["accounts"][0]["candidates"] == 0
+    assert result["new_items"] == 0
+
+
+async def test_deep_scan_continues_in_background(hass: HomeAssistant, tmp_path):
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    raw = (MAILS / "plaintext.eml").read_bytes()
+    FakeIMAP.mailboxes["INBOX"] = {
+        uid: raw.replace(b"<plain-1@", f"<plain-{uid}@".encode()) for uid in range(1, 6)
+    }
+    entry = await _setup(hass, tmp_path, [_account()])
+    with patch.object(mail_fetch, "HEADER_WINDOW", 2), patch(
+        "custom_components.smart_inventory.mail_import.persistent_notification.async_create"
+    ) as notify:
+        result = await hass.services.async_call(
+            DOMAIN, "scan_email", {}, blocking=True, return_response=True
+        )
+        assert result["remaining"] == 3
+        assert entry.runtime_data.importer.scanning
+        notify.assert_not_called()
+        start = dt_util.utcnow()
+        for step in range(1, 4):
+            async_fire_time_changed(hass, start + timedelta(seconds=31 * step))
+            await hass.async_block_till_done(wait_background_tasks=True)
+    log = await hass.async_add_executor_job(entry.runtime_data.db.mail_log)
+    assert len(log) == 5, (len(log), entry.runtime_data.importer.last_result)
+    assert not entry.runtime_data.importer.scanning
+    # one notification at the end, counting the whole deep scan
+    assert notify.call_count == 1

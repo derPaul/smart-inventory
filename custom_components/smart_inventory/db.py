@@ -488,3 +488,14 @@ class InventoryDB:
                 (limit,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def items_with_ref_prefix(self, source: str, prefix: str) -> list[dict[str, Any]]:
+        """Items of one source whose source_ref starts with prefix."""
+        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT id, source_ref, status FROM items WHERE source = ?"
+                " AND source_ref LIKE ? ESCAPE '\\'",
+                (source, escaped + "%"),
+            ).fetchall()
+        return [dict(r) for r in rows]

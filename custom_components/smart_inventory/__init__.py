@@ -39,7 +39,7 @@ type InventoryConfigEntry = ConfigEntry[InventoryManager]
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 PANEL_JS = "smart-inventory-panel.js"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 FIRST_SCAN_DELAY = 120  # seconds after start-up
 
 
@@ -85,6 +85,7 @@ def _async_setup_mail_import(
     """Create the importer and schedule periodic mailbox scans."""
     importer = MailImporter(hass, entry, manager)
     manager.importer = importer
+    entry.async_on_unload(importer.async_shutdown)
 
     @callback
     def _start_scan(_now=None) -> None:

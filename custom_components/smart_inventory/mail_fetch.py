@@ -21,7 +21,10 @@ IMAP_SERVERS = {
 }
 
 HEADER_BATCH = 200
-MAX_MESSAGES_PER_RUN = 300
+# Large mailboxes are worked through oldest-first in windows; the importer
+# continues with the next window until everything is done.
+HEADER_WINDOW = 2000  # subjects checked per folder and run
+MAX_BODIES_PER_RUN = 150  # full mails downloaded per folder and run
 TIMEOUT = 30
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -41,6 +44,7 @@ class FolderResult:
     last_uid: int | None
     messages: list[tuple[int, bytes]] = field(default_factory=list)
     scanned: int = 0
+    remaining: int = 0  # mails left for following runs
 
 
 def _imap_date(day: date) -> str:
@@ -127,19 +131,27 @@ def fetch_folder(
     if typ != "OK":
         raise MailConnectionError(f"SEARCH failed: {data!r}")
 
-    uids = sorted(uids)[-MAX_MESSAGES_PER_RUN:]
+    uids = sorted(uids)
+    if not uids:
+        keep = last_uid if current_validity == uidvalidity else None
+        return FolderResult(uidvalidity=current_validity, last_uid=keep)
+
+    window = uids[:HEADER_WINDOW]
+    subjects = _subjects(conn, window)
+    candidates = [uid for uid in window if is_candidate(subjects.get(uid, ""))]
+    if len(candidates) > MAX_BODIES_PER_RUN:
+        candidates = candidates[:MAX_BODIES_PER_RUN]
+        done_until = candidates[-1]
+    else:
+        done_until = window[-1]
+
     result = FolderResult(
         uidvalidity=current_validity,
-        last_uid=max(uids) if uids else last_uid,
-        scanned=len(uids),
+        last_uid=done_until,
+        scanned=sum(1 for uid in window if uid <= done_until),
+        remaining=sum(1 for uid in uids if uid > done_until),
     )
-    if not uids:
-        return result
-
-    subjects = _subjects(conn, uids)
-    for uid in uids:
-        if not is_candidate(subjects.get(uid, "")):
-            continue
+    for uid in candidates:
         typ, data = conn.uid("FETCH", str(uid), "(BODY.PEEK[])")
         if typ != "OK":
             continue

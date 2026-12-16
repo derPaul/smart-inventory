@@ -546,12 +546,15 @@ class SmartInventoryPanel extends HTMLElement {
         this._toast("Abruf läuft bereits.");
       } else {
         const errors = (res.errors || []).map((e) => `${e.account}: ${e.error}`);
+        const found = res.new_items
+          ? `${res.new_items} neue Artikel erkannt – siehe „Zu prüfen“.`
+          : "Keine neuen Einkäufe gefunden.";
         this._toast(
           errors.length
             ? `Fehler – ${errors.join(" · ")}`
-            : res.new_items
-              ? `${res.new_items} neue Artikel erkannt – siehe „Zu prüfen“.`
-              : "Keine neuen Einkäufe gefunden."
+            : res.remaining
+              ? `${found} Noch ${res.remaining} ältere Mails – der Abruf läuft im Hintergrund weiter.`
+              : found
         );
       }
       await this._load();
@@ -581,7 +584,7 @@ class SmartInventoryPanel extends HTMLElement {
       <div class="dialog-body">
         <div class="sub">Konten: ${esc(status.accounts.join(", ") || "–")}${status.scanning ? " · Abruf läuft …" : ""}</div>
         ${last ? `<div class="sub">Letzter Abruf: ${last.accounts
-          .map((a) => `${esc(a.account)}: ${a.error ? `<span class="err">${esc(a.error)}</span>` : `${a.scanned} Mails geprüft, ${a.candidates} Kandidaten, ${a.new_items} neue Artikel`}`)
+          .map((a) => `${esc(a.account)}: ${a.error ? `<span class="err">${esc(a.error)}</span>` : `${a.scanned} Mails geprüft, ${a.candidates} Kandidaten, ${a.new_items} neue Artikel${a.remaining ? `, noch ${a.remaining} offen` : ""}`}`)
           .join(" · ")}</div>` : ""}
         <h3>Zuletzt ausgewertete Mails</h3>
         ${status.log.length ? `<table class="log"><tbody>${status.log

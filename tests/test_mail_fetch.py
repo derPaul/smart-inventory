@@ -66,3 +66,35 @@ def test_missing_folder(fake):
             conn, "Nope", uidvalidity=None, last_uid=None, since=date(2026, 1, 1),
             is_candidate=is_purchase_candidate,
         )
+
+
+def test_windowed_deep_scan(fake):
+    """Big mailboxes are processed oldest-first in windows without gaps."""
+    raw = (MAILS / "plaintext.eml").read_bytes()
+    fake.mailboxes["INBOX"] = {uid: raw for uid in range(1, 8)}
+    conn = mail_fetch.connect("h", 993, "u", "secret")
+    seen, state = [], (None, None)
+    with patch.object(mail_fetch, "HEADER_WINDOW", 3), patch.object(
+        mail_fetch, "MAX_BODIES_PER_RUN", 2
+    ):
+        for _ in range(10):
+            res = mail_fetch.fetch_folder(
+                conn, "INBOX", uidvalidity=state[0], last_uid=state[1],
+                since=date(2026, 1, 1), is_candidate=is_purchase_candidate,
+            )
+            seen += [uid for uid, _ in res.messages]
+            state = (res.uidvalidity, res.last_uid)
+            if not res.remaining:
+                break
+    assert seen == [1, 2, 3, 4, 5, 6, 7]
+    assert state == (1, 7)
+
+
+def test_uidvalidity_change_restarts(fake):
+    conn = mail_fetch.connect("h", 993, "u", "secret")
+    fake.uidvalidity = 2
+    res = mail_fetch.fetch_folder(
+        conn, "INBOX", uidvalidity=1, last_uid=12, since=date(2026, 1, 1),
+        is_candidate=is_purchase_candidate,
+    )
+    assert [uid for uid, _ in res.messages] == [10, 12]

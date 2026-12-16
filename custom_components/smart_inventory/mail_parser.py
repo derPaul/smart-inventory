@@ -53,6 +53,27 @@ DEFAULT_EXCLUDE_KEYWORDS = (
     "zahlungserinnerung",
     "mahnung",
     "abonnement",
+    # advertising that mentions orders ("Spare 10 % bei deiner nächsten Bestellung")
+    "spare",
+    "sparen",
+    "angebot",
+    "nächste bestellung",
+    "nächsten bestellung",
+    "könnte dich interessieren",
+    "könnte sie interessieren",
+    "empfehlung",
+    "feedback",
+    "umfrage",
+    "wie zufrieden",
+)
+
+# Shipping / payment notices: they may contain items (deduplicated by order
+# number), but never justify a placeholder of their own.
+SHIPPING_SUBJECT = re.compile(
+    r"unterwegs|versand|versendet|verschickt|zugestellt|zustellung|lieferung|"
+    r"lieferdatum|sendung|paket|tracking|shipped|delivered|out for delivery|"
+    r"zahlungsinformation|zahlungseingang|zahlungsbestätigung",
+    re.IGNORECASE,
 )
 
 MAX_ITEMS = 30

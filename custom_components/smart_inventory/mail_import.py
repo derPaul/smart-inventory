@@ -11,8 +11,9 @@ from typing import Any
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_call_later
 
 from .const import (
     CONF_CREATE_PLACEHOLDER,
@@ -37,6 +38,7 @@ from .mail_llm import async_extract_with_ollama
 from .mail_parser import (
     DEFAULT_EXCLUDE_KEYWORDS,
     DEFAULT_INCLUDE_KEYWORDS,
+    SHIPPING_SUBJECT,
     ParsedItem,
     PurchaseMail,
     is_purchase_candidate,
@@ -47,6 +49,7 @@ from .manager import InventoryManager
 _LOGGER = logging.getLogger(__name__)
 
 _PURCHASE_HINT = re.compile(r"bestell|auftrag|\border\b|kauf", re.IGNORECASE)
+CONTINUE_DELAY = 30  # seconds between windows of a long (deep) scan
 
 
 def split_list(value: Any) -> list[str]:
@@ -61,6 +64,19 @@ def _norm_name(name: str) -> str:
     return re.sub(r"[^a-z0-9äöüß]+", "", name.lower())[:80]
 
 
+def _sender_domain(address: str) -> str:
+    """Registrable part of the sender domain: shop.gmktec.com -> gmktec.com."""
+    domain = address.rsplit("@", 1)[-1].lower()
+    parts = [p for p in domain.split(".") if p]
+    return ".".join(parts[-2:]) if len(parts) >= 2 else domain
+
+
+def _order_prefix(mail: PurchaseMail) -> str | None:
+    if not mail.order_number:
+        return None
+    return f"{_sender_domain(mail.sender_address)}|{mail.order_number.lower()}|"
+
+
 class MailImporter:
     """Runs the e-mail import for all mail account subentries."""
 
@@ -72,6 +88,8 @@ class MailImporter:
         self.manager = manager
         self._lock = asyncio.Lock()
         self.last_result: dict[str, Any] | None = None
+        self._unsub_continue: CALLBACK_TYPE | None = None
+        self._chain_new_items = 0  # items found during a multi-run deep scan
 
     # -- configuration -----------------------------------------------------
     @property
@@ -97,23 +115,51 @@ class MailImporter:
 
     @property
     def scanning(self) -> bool:
-        return self._lock.locked()
+        return self._lock.locked() or self._unsub_continue is not None
+
+    @callback
+    def async_shutdown(self) -> None:
+        if self._unsub_continue:
+            self._unsub_continue()
+            self._unsub_continue = None
+
+    @callback
+    def _schedule_continue(self) -> None:
+        @callback
+        def _continue(_now) -> None:
+            self._unsub_continue = None
+            self.entry.async_create_background_task(
+                self.hass, self.async_scan(), "smart_inventory_mail_scan_continue"
+            )
+
+        self.async_shutdown()
+        self._unsub_continue = async_call_later(self.hass, CONTINUE_DELAY, _continue)
 
     # -- scanning ----------------------------------------------------------
     async def async_scan(self, *, notify: bool = True) -> dict[str, Any]:
         """Scan all accounts. Returns a summary (also kept in last_result)."""
         if self._lock.locked():
             return {"status": "busy"}
+        self.async_shutdown()  # a manual run replaces a scheduled continuation
         async with self._lock:
-            summary: dict[str, Any] = {"status": "ok", "accounts": [], "new_items": 0}
+            summary: dict[str, Any] = {
+                "status": "ok", "accounts": [], "new_items": 0, "remaining": 0
+            }
             for account in self.accounts:
                 result = await self._scan_account(account)
                 summary["accounts"].append(result)
                 summary["new_items"] += result.get("new_items", 0)
+                summary["remaining"] += result.get("remaining", 0)
             summary["errors"] = [a for a in summary["accounts"] if a.get("error")]
             self.last_result = summary
-        if notify:
-            self._notify(summary)
+        self._chain_new_items += summary["new_items"]
+        if summary["remaining"]:
+            # Deep scan: work through the rest in further runs.
+            self._schedule_continue()
+        else:
+            if notify:
+                self._notify({**summary, "new_items": self._chain_new_items})
+            self._chain_new_items = 0
         return summary
 
     async def _scan_account(self, account: ConfigSubentry) -> dict[str, Any]:
@@ -124,6 +170,7 @@ class MailImporter:
             "scanned": 0,
             "candidates": 0,
             "new_items": 0,
+            "remaining": 0,
         }
         folders = split_list(data.get(CONF_FOLDERS)) or ["INBOX"]
         since = date.today() - timedelta(
@@ -174,6 +221,7 @@ class MailImporter:
         for folder, folder_result in fetched.items():
             result["scanned"] += folder_result.scanned
             result["candidates"] += len(folder_result.messages)
+            result["remaining"] += folder_result.remaining
             for uid, raw in folder_result.messages:
                 fallback_key = (
                     f"{account.subentry_id}:{folder}:{folder_result.uidvalidity}:{uid}"
@@ -221,20 +269,20 @@ class MailImporter:
                     items, method = llm_items, "llm"
 
         created = 0
+        prefix = _order_prefix(mail)
         if items:
             for item in items:
                 created += await self._create(mail, item, key)
+            if created and prefix:
+                await self._drop_placeholders(prefix)
             result = method
-        elif (
-            self._options.get(CONF_CREATE_PLACEHOLDER, DEFAULT_CREATE_PLACEHOLDER)
-            and _PURCHASE_HINT.search(f"{mail.subject}\n{mail.text[:3000]}")
-        ):
+        elif await self._placeholder_wanted(mail, prefix):
             placeholder = ParsedItem(
                 name=f"Einkauf bei {mail.shop or mail.sender_address}",
                 price=mail.total,
             )
             created += await self._create(mail, placeholder, key, placeholder=True)
-            result = "placeholder"
+            result = "placeholder" if created else "none"
         else:
             result = "none"
 
@@ -251,13 +299,37 @@ class MailImporter:
         )
         return created
 
+    async def _placeholder_wanted(self, mail: PurchaseMail, prefix: str | None) -> bool:
+        if not self._options.get(CONF_CREATE_PLACEHOLDER, DEFAULT_CREATE_PLACEHOLDER):
+            return False
+        if SHIPPING_SUBJECT.search(mail.subject):
+            return False
+        if not _PURCHASE_HINT.search(f"{mail.subject}\n{mail.text[:3000]}"):
+            return False
+        if prefix:
+            # nothing to do if this order is already known (items or placeholder)
+            known = await self.hass.async_add_executor_job(
+                self.manager.db.items_with_ref_prefix, SOURCE_EMAIL, prefix
+            )
+            if known:
+                return False
+        return True
+
+    async def _drop_placeholders(self, prefix: str) -> None:
+        """Real items for an order replace a still unconfirmed placeholder."""
+        known = await self.hass.async_add_executor_job(
+            self.manager.db.items_with_ref_prefix, SOURCE_EMAIL, prefix
+        )
+        for row in known:
+            if row["source_ref"].endswith("|placeholder") and row["status"] == STATUS_PENDING:
+                await self.manager.async_delete(row["id"])
+
     async def _create(
         self, mail: PurchaseMail, item: ParsedItem, key: str, placeholder: bool = False
     ) -> int:
-        if mail.order_number and not placeholder:
-            ref = f"{(mail.shop or '').lower()}|{mail.order_number}|{_norm_name(item.name)}"
-        else:
-            ref = f"{key}|{'placeholder' if placeholder else _norm_name(item.name)}"
+        suffix = "placeholder" if placeholder else _norm_name(item.name)
+        prefix = _order_prefix(mail)
+        ref = f"{prefix}{suffix}" if prefix else f"{key}|{suffix}"
         notes = ["Automatisch aus E-Mail erkannt – bitte prüfen."]
         if placeholder:
             notes.append("Es konnten keine einzelnen Artikel erkannt werden.")
