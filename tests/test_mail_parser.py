@@ -284,3 +284,38 @@ def test_last_round_of_payment_mails():
         "Die Zahlung für deine Monatsabrechnung für Mai ist in 5 Tag(en) fällig",
         "no-reply@amazon.de",
     )
+
+
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        ("<td>sG-Pb-Dd-22x22-HoWe </td>", "sG-Pb-Dd-22x22-HoWe"),
+        ("&lt;b&gt;Akku-Bohrer&lt;/b&gt; &amp; Koffer", "Akku-Bohrer & Koffer"),
+        ("[MINERALIZE SKINFINISH NATURAL - Highlighter]", "MINERALIZE SKINFINISH NATURAL - Highlighter"),
+        ("Amazon eero 6+ Mesh-WLAN-Router |...", "Amazon eero 6+ Mesh-WLAN-Router"),
+        ("Weber® Pizzaheber, Pizzaschaufel...", "Weber® Pizzaheber, Pizzaschaufel"),
+        ("✔️ Louis Vuitton Portemonnaie…", "Louis Vuitton Portemonnaie"),
+        ("Horizon Forbidden West [PlayStation 5]", "Horizon Forbidden West [PlayStation 5]"),
+        ("LG OLED55CX9LA 139 cm OLED Fernseher (4K, Dual...", "LG OLED55CX9LA 139 cm OLED Fernseher"),
+        ("Bosch ErgoMixx (1000 W) Stabmixer", "Bosch ErgoMixx (1000 W) Stabmixer"),
+    ],
+)
+def test_clean_name(raw, clean):
+    from custom_components.smart_inventory.mail_parser import clean_name
+
+    assert clean_name(raw) == clean
+
+
+@pytest.mark.parametrize(
+    "row",
+    ["Größe: S/M", "Lieferart: Paketdienst", "Color: gold piqûres écrues", "1 Artikel",
+     "Art. Nr.: 9889346", "Stückpreis", "One Size", "eBay-Käuferschutz"],
+)
+def test_field_rows_are_no_items(row):
+    items, _ = parse_rows([[row, "129,00 €"]])
+    assert items == []
+
+
+def test_html_remnants_in_rows_are_cleaned():
+    items, _ = parse_rows([["<td>Akku-Staubsauger X5</td>", "249,00 €"]])
+    assert [i.name for i in items] == ["Akku-Staubsauger X5"]

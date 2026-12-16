@@ -382,6 +382,7 @@ class MailImporter:
             "purchase_price": item.price,
             "purchase_date": mail.date,
             "shop": mail.shop,
+            "order_number": mail.order_number,
             "status": STATUS_PENDING,
             "source": SOURCE_EMAIL,
             "source_ref": ref[:500],

@@ -20,6 +20,7 @@ const FIELDS = [
   { key: "quantity", label: "Menge", type: "int" },
   { key: "purchase_date", label: "Kaufdatum", type: "date" },
   { key: "shop", label: "Händler", type: "text" },
+  { key: "order_number", label: "Bestellnummer", type: "text" },
   { key: "purchase_price", label: "Kaufwert (pro Stück)", type: "number" },
   { key: "current_value", label: "Zeitwert (leer = automatisch)", type: "number" },
   { key: "depreciation_years", label: "Nutzungsdauer in Jahren (leer = Standard)", type: "number" },
@@ -158,6 +159,9 @@ class SmartInventoryPanel extends HTMLElement {
             <option value="">Alle Status</option>
             ${Object.entries(STATUS_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}
           </select>
+          <label class="check" title="Gleiche Bestellnummer und gleicher Preis – meist derselbe Artikel aus mehreren Mails">
+            <input id="f-dup" type="checkbox"> Nur Doubletten
+          </label>
         </div>
         <div id="bulk" class="bulk hidden"></div>
         <div id="list" class="list"></div>
@@ -191,6 +195,10 @@ class SmartInventoryPanel extends HTMLElement {
     bindFilter("f-category", "category");
     bindFilter("f-area", "area_id");
     bindFilter("f-status", "status");
+    root.getElementById("f-dup").addEventListener("change", (ev) => {
+      this._filters.duplicates = ev.target.checked;
+      this._load();
+    });
   }
 
   _renderFilters() {
@@ -247,20 +255,36 @@ class SmartInventoryPanel extends HTMLElement {
         <tbody>
         ${this._items
           .map(
-            (i) => `
-          <tr data-id="${esc(i.id)}" class="${i.status !== "active" ? "status-" + esc(i.status) : ""}">
+            (i, index) => {
+              const prev = this._items[index - 1];
+              const next = this._items[index + 1];
+              const group = i.duplicate_group;
+              const classes = [
+                i.status !== "active" ? "status-" + i.status : "",
+                group ? "dup" : "",
+                group && prev?.duplicate_group !== group ? "dup-first" : "",
+                group && next?.duplicate_group !== group ? "dup-last" : "",
+              ].filter(Boolean).join(" ");
+              return `
+          <tr data-id="${esc(i.id)}" class="${esc(classes)}">
             <td>
               <div class="name">${i.quantity > 1 ? `${i.quantity} × ` : ""}${esc(i.name)}
                 ${i.status !== "active" ? `<span class="badge">${esc(STATUS_LABELS[i.status] || i.status)}</span>` : ""}
+                ${group ? `<span class="badge dup-badge" title="Gleiche Bestellnummer und gleicher Preis">Doublette ×${i.duplicate_count}</span>` : ""}
               </div>
-              <div class="sub">${esc([i.manufacturer, i.model].filter(Boolean).join(" · "))}</div>
+              <div class="sub">${esc(
+                [i.manufacturer, i.model, i.shop, i.order_number ? `Best.-Nr. ${i.order_number}` : ""]
+                  .filter(Boolean)
+                  .join(" · ")
+              )}</div>
             </td>
             <td>${esc(i.category || "–")}</td>
             <td>${esc([i.area_name, i.location].filter(Boolean).join(" · ") || "–")}</td>
             <td class="num">${this._money(i.purchase_price)}</td>
             <td class="num">${this._money(i.computed_value)}${i.current_value !== null ? " ✎" : ""}</td>
             <td class="icons">${i.manual_count ? `📄 ${i.manual_count}` : ""}</td>
-          </tr>`
+          </tr>`;
+            }
           )
           .join("")}
         </tbody>
@@ -272,19 +296,41 @@ class SmartInventoryPanel extends HTMLElement {
 
   _renderBulk() {
     const bar = this.shadowRoot.getElementById("bulk");
-    const show = this._filters.status === "pending" && this._items.length > 0;
+    const groups = new Set(this._items.map((i) => i.duplicate_group).filter(Boolean));
+    const pending = this._filters.status === "pending" && this._items.length > 0;
+    const show = pending || groups.size > 0;
     bar.classList.toggle("hidden", !show);
     if (!show) return;
     const n = this._items.length;
     const scope = this._filters.search ? ` passend zu „${esc(this._filters.search)}“` : "";
     bar.innerHTML = `
-      <span>${n} zu prüfende Einträge${scope}</span>
+      ${pending ? `<span>${n} zu prüfende Einträge${scope}</span>` : ""}
+      ${groups.size ? `<span class="dup-info">${groups.size} Doubletten-Gruppe${groups.size > 1 ? "n" : ""}</span>` : ""}
       <span class="spacer"></span>
-      <button data-bulk="confirm">Alle ${n} bestätigen</button>
-      <button class="danger" data-bulk="delete">Alle ${n} verwerfen</button>`;
+      ${groups.size ? `<button data-dups title="Behält pro Gruppe einen Eintrag (bestätigte zuerst, sonst den vollständigsten Namen) und verwirft die übrigen ungeprüften">Doubletten bereinigen</button>` : ""}
+      ${pending ? `<button data-bulk="confirm">Alle ${n} bestätigen</button>
+      <button class="danger" data-bulk="delete">Alle ${n} verwerfen</button>` : ""}`;
     bar.querySelectorAll("[data-bulk]").forEach((b) =>
       b.addEventListener("click", () => this._bulk(b.dataset.bulk, n))
     );
+    const dups = bar.querySelector("[data-dups]");
+    if (dups) dups.addEventListener("click", () => this._resolveDuplicates(null, groups.size));
+  }
+
+  async _resolveDuplicates(keepId, groups) {
+    const question = keepId
+      ? "Diesen Eintrag behalten und die übrigen ungeprüften Einträge der Gruppe verwerfen?"
+      : `${groups} Doubletten-Gruppen bereinigen? Pro Gruppe bleibt ein Eintrag erhalten, bestätigte Artikel werden nie gelöscht.`;
+    if (!confirm(question)) return;
+    const msg = { type: `${DOMAIN}/resolve_duplicates` };
+    if (keepId) msg.keep_id = keepId;
+    try {
+      const res = await this._hass.callWS(msg);
+      this._toast(`${res.count} Doubletten verworfen.`);
+      await this._load();
+    } catch (err) {
+      this._toast(`Fehler: ${err.message || err}`);
+    }
   }
 
   async _bulk(action, n) {
@@ -293,9 +339,10 @@ class SmartInventoryPanel extends HTMLElement {
         ? `${n} Einträge verwerfen? Die zugehörigen Mails werden nicht erneut ausgewertet.`
         : `${n} Einträge als geprüft übernehmen?`;
     if (!confirm(question)) return;
-    const msg = { type: `${DOMAIN}/bulk`, action };
+    // exactly the listed entries – never more than the user sees
+    const msg = { type: `${DOMAIN}/bulk`, action, ids: this._items.map((i) => i.id) };
     for (const [key, value] of Object.entries(this._filters)) {
-      if (value) msg[key] = value;
+      if (value && key !== "duplicates") msg[key] = value;
     }
     try {
       const res = await this._hass.callWS(msg);
@@ -337,6 +384,17 @@ class SmartInventoryPanel extends HTMLElement {
               <button class="primary small" data-act="confirm">Bestätigen</button>
               <button class="small" data-act="discard">Verwerfen</button>
             </div></div>` : ""}
+        ${item.duplicates && item.duplicates.length ? `<div class="notice dup-notice">
+            Mögliche Doublette – gleiche Bestellnummer und gleicher Preis wie:
+            <ul>${item.duplicates
+              .map(
+                (d) => `<li><a href="#" data-dup="${esc(d.id)}">${esc(d.name)}</a>
+                  <span class="sub">${this._date(d.purchase_date)} · ${esc(STATUS_LABELS[d.status] || d.status)}</span></li>`
+              )
+              .join("")}</ul>
+            <div class="notice-actions">
+              <button class="small" data-act="keep">Diesen behalten, andere verwerfen</button>
+            </div></div>` : ""}
         ${row("Hersteller", esc(item.manufacturer))}
         ${row("Modell", esc(item.model))}
         ${row("Seriennummer", esc(item.serial_number))}
@@ -346,6 +404,7 @@ class SmartInventoryPanel extends HTMLElement {
         ${item.quantity > 1 ? row("Menge", String(item.quantity)) : ""}
         ${row("Kaufdatum", item.purchase_date ? this._date(item.purchase_date) : "")}
         ${row("Händler", esc(item.shop))}
+        ${row("Bestellnummer", esc(item.order_number))}
         ${row("Kaufwert", item.purchase_price !== null ? this._money(item.purchase_price) : "")}
         ${row("Zeitwert", this._money(item.computed_value) + (item.current_value !== null ? " (manuell)" : " (berechnet)"))}
         ${row("Garantie bis", item.warranty_until ? this._date(item.warranty_until) : "")}
@@ -393,6 +452,14 @@ class SmartInventoryPanel extends HTMLElement {
     const confirmBtn = dialog.querySelector('[data-act="confirm"]');
     if (confirmBtn)
       confirmBtn.onclick = () => this._save(item.id, { status: "active" }, false);
+    const keepBtn = dialog.querySelector('[data-act="keep"]');
+    if (keepBtn) keepBtn.onclick = () => this._resolveDuplicates(item.id);
+    dialog.querySelectorAll("[data-dup]").forEach((a) =>
+      a.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        this._openDetail(a.dataset.dup);
+      })
+    );
     const discardBtn = dialog.querySelector('[data-act="discard"]');
     if (discardBtn) discardBtn.onclick = () => this._delete(item, true);
     dialog.querySelector('[data-act="add-url"]').onclick = () => this._addManualUrl(item.id);
@@ -714,6 +781,13 @@ const STYLE = `
   .num { text-align: right; white-space: nowrap; }
   .icons { white-space: nowrap; color: var(--secondary-text-color); }
   .name { font-weight: 500; }
+  label.check { display: flex; align-items: center; gap: 4px; font-size: 14px; white-space: nowrap; }
+  tr.dup td:first-child { border-left: 3px solid var(--info-color, #039be5); padding-left: 9px; }
+  tr.dup:not(.dup-last) td { border-bottom-style: dashed; }
+  tr.dup-first td { border-top: 2px solid var(--divider-color, #ddd); }
+  .badge.dup-badge { background: var(--info-color, #039be5); }
+  .dup-info { color: var(--info-color, #039be5); font-weight: 500; }
+  .dup-notice ul { margin: 6px 0; padding-left: 18px; }
   .sub { font-size: 13px; color: var(--secondary-text-color); }
   .badge { font-size: 11px; padding: 1px 6px; border-radius: 6px; margin-left: 6px; background: var(--warning-color, #ff9800); color: white; font-weight: 400; }
   .empty { padding: 32px; text-align: center; color: var(--secondary-text-color); }

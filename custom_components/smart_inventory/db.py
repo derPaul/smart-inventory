@@ -11,9 +11,12 @@ from datetime import date, datetime, timezone
 import sqlite3
 import threading
 from typing import Any
+import re
 import uuid
 
-SCHEMA_VERSION = 2
+from .mail_parser import clean_name
+
+SCHEMA_VERSION = 3
 
 ITEM_FIELDS: tuple[str, ...] = (
     "name",
@@ -31,6 +34,7 @@ ITEM_FIELDS: tuple[str, ...] = (
     "depreciation_years",
     "warranty_until",
     "shop",
+    "order_number",
     "notes",
     "status",
     "source",
@@ -59,6 +63,7 @@ CREATE TABLE IF NOT EXISTS items (
     depreciation_years REAL,
     warranty_until TEXT,
     shop TEXT,
+    order_number TEXT,
     notes TEXT,
     status TEXT NOT NULL DEFAULT 'active',
     source TEXT NOT NULL DEFAULT 'manual',
@@ -207,6 +212,26 @@ class InventoryDB:
             conn.execute(
                 "ALTER TABLE items ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1"
             )
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if "order_number" not in columns:
+            conn.execute("ALTER TABLE items ADD COLUMN order_number TEXT")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_items_order ON items(order_number)"
+        )
+        if version < 3:
+            # Version 3: order number in its own column, cleaned item names.
+            rows = conn.execute(
+                "SELECT id, name, notes, order_number FROM items WHERE source = 'email'"
+            ).fetchall()
+            for item_id, name, notes, order_number in rows:
+                match = re.search(r"^Bestellnummer: (.+)$", notes or "", re.MULTILINE)
+                order = order_number or (match.group(1).strip() if match else None)
+                cleaned = clean_name(name) or name
+                if order != order_number or cleaned != name:
+                    conn.execute(
+                        "UPDATE items SET order_number = ?, name = ? WHERE id = ?",
+                        (order, cleaned, item_id),
+                    )
 
     def close(self) -> None:
         with self._lock:
@@ -245,9 +270,9 @@ class InventoryDB:
             sql += (
                 " AND (name LIKE ? OR manufacturer LIKE ? OR model LIKE ?"
                 " OR serial_number LIKE ? OR location LIKE ? OR notes LIKE ?"
-                " OR shop LIKE ?)"
+                " OR shop LIKE ? OR order_number LIKE ?)"
             )
-            args.extend([like] * 7)
+            args.extend([like] * 8)
         sql += " ORDER BY name COLLATE NOCASE"
         with self._lock:
             rows = self.conn.execute(sql, args).fetchall()
@@ -260,6 +285,29 @@ class InventoryDB:
         for item in items:
             item["manual_count"] = counts.get(item["id"], 0)
         return items
+
+    def duplicate_groups(self) -> dict[str, tuple[str, int]]:
+        """Items sharing order number and price: item id → (group key, size).
+
+        Several mails of one order (confirmation, shipping, invoice) often list
+        the same product under slightly different names; the order number plus
+        price identifies it reliably. Disposed items are left out.
+        """
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT id, lower(trim(order_number)), round(purchase_price, 2)"
+                " FROM items WHERE order_number IS NOT NULL AND order_number != ''"
+                " AND purchase_price IS NOT NULL AND status != 'disposed'"
+            ).fetchall()
+        groups: dict[str, list[str]] = {}
+        for item_id, order, price in rows:
+            groups.setdefault(f"{order}|{price:.2f}", []).append(item_id)
+        return {
+            item_id: (key, len(ids))
+            for key, ids in groups.items()
+            if len(ids) > 1
+            for item_id in ids
+        }
 
     def get_item(self, item_id: str) -> dict[str, Any]:
         with self._lock:

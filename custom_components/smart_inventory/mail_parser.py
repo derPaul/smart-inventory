@@ -509,7 +509,7 @@ def _as_list(value: Any) -> list:
 def _name_of(value: Any) -> str | None:
     if isinstance(value, dict):
         value = value.get("name")
-    return _norm(str(value)) if value else None
+    return clean_name(str(value)) or None if value else None
 
 
 def _walk(obj: Any):
@@ -581,11 +581,47 @@ def _quantity(text: str) -> int | None:
     return value if 0 < value < 1000 else None
 
 
+_TAG = re.compile(r"</?[a-zA-Z][^>]*>|<!--.*?-->", re.DOTALL)
+_TRAILING_ELLIPSIS = re.compile(r"\s*(?:[|,;:–—-]\s*)?(?:\.{2,}|…)\s*$")
+_LEADING_MARKS = re.compile(r"^[\s✔✓✅☑️\u2022*#>-]+")
+# "Größe: S/M", "Lieferart: Paketdienst", "Art. Nr.: 123" – a field, not a product
+_LABEL_VALUE = re.compile(
+    r"^(lieferart|versandart|zahlart|farbe|colou?r|größe|groesse|size|variante|"
+    r"ausführung|art\.?\s*-?nr\.?|artikel\s*-?nr\.?|artikelnummer|ean|sku|"
+    r"stückpreis|einzelpreis|menge|anzahl|marke|hersteller)\s*[:.]",
+    re.IGNORECASE,
+)
+_JUNK_NAME = re.compile(
+    r"^(\d+\s+artikel|one size|einheitsgröße|stückpreis|einzelpreis|käuferschutz)$|"
+    r"käuferschutz",
+    re.IGNORECASE,
+)
+
+
+def clean_name(text: str | None) -> str:
+    """Product name without HTML remnants, entities, brackets and ellipses."""
+    text = unescape(text or "")
+    for _ in range(2):  # double-escaped mails: "&amp;lt;td&amp;gt;"
+        text = unescape(_TAG.sub(" ", text))
+    text = _norm(text.replace("\u200b", "").replace("\ufeff", ""))
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1].strip()
+    text = _TRAILING_ELLIPSIS.sub("", text)
+    text = _LEADING_MARKS.sub("", text)
+    for opening, closing in ("()", "[]"):
+        # truncated names end in an unclosed bracket: "Fernseher (4K, Dual"
+        if text.count(opening) > text.count(closing) and text.rfind(opening) > 0:
+            text = text[: text.rfind(opening)]
+    return text.strip(" |,;:–—-")
+
+
 def _looks_like_name(text: str) -> bool:
     text = text.strip()
     if not 3 <= len(text) <= 200:
         return False
     if _LABEL_ONLY.match(text) or _NON_ITEM.search(text):
+        return False
+    if _LABEL_VALUE.match(text) or _JUNK_NAME.search(text):
         return False
     if "@" in text or "http" in text.lower() or text.endswith(":"):
         return False
@@ -616,7 +652,7 @@ def _name_from_cells(cells: list[str]) -> str | None:
     candidates = []
     for cell in cells:
         first_line = cell.split("\n", 1)[0]
-        stripped = _strip_tokens(first_line)
+        stripped = clean_name(_strip_tokens(clean_name(first_line)))
         if _looks_like_name(stripped):
             candidates.append(stripped)
     return max(candidates, key=len) if candidates else None

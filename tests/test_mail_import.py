@@ -489,3 +489,54 @@ async def test_bulk_delete_by_ids(hass: HomeAssistant, tmp_path, hass_ws_client)
     )
     assert (await client.receive_json())["result"]["count"] == len(drop)
     assert [i["id"] for i in await entry.runtime_data.async_list()] == [keep["id"]]
+
+
+async def test_duplicates_grouped_and_resolved(hass: HomeAssistant, tmp_path, hass_ws_client):
+    entry = await _setup(hass, tmp_path, [_account()])
+    manager = entry.runtime_data
+    keep = await manager.async_add({"name": "LG OLED55CX9LA 139 cm OLED Fernseher",
+                                    "order_number": "305-1", "purchase_price": 1399,
+                                    "status": "pending"})
+    short = await manager.async_add({"name": "LG OLED55CX9LA", "order_number": "305-1",
+                                     "purchase_price": 1399, "status": "pending"})
+    other = await manager.async_add({"name": "Anderes", "purchase_price": 1399,
+                                     "status": "pending"})
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": f"{DOMAIN}/list", "duplicates": True})
+    items = (await client.receive_json())["result"]["items"]
+    assert {i["id"] for i in items} == {keep["id"], short["id"]}
+    assert {i["duplicate_count"] for i in items} == {2}
+
+    await client.send_json_auto_id({"type": f"{DOMAIN}/get", "item_id": short["id"]})
+    detail = (await client.receive_json())["result"]
+    assert [d["id"] for d in detail["duplicates"]] == [keep["id"]]
+
+    await client.send_json_auto_id({"type": f"{DOMAIN}/resolve_duplicates"})
+    assert (await client.receive_json())["result"]["count"] == 1
+    remaining = {i["id"] for i in await manager.async_list()}
+    assert remaining == {keep["id"], other["id"]}
+
+
+async def test_resolve_duplicates_keeps_chosen_and_confirmed(hass: HomeAssistant, tmp_path):
+    entry = await _setup(hass, tmp_path, [_account()])
+    manager = entry.runtime_data
+    base = {"order_number": "A1", "purchase_price": 50}
+    confirmed = await manager.async_add({**base, "name": "Kurz", "status": "active"})
+    longer = await manager.async_add({**base, "name": "Viel längerer Name", "status": "pending"})
+    chosen = await manager.async_add({**base, "name": "Gewählt", "status": "pending"})
+    assert await manager.async_resolve_duplicates(chosen["id"]) == 1
+    assert {i["id"] for i in await manager.async_list()} == {confirmed["id"], chosen["id"]}
+    assert await manager.async_resolve_duplicates() == 1  # confirmed wins over pending
+    assert [i["id"] for i in await manager.async_list()] == [confirmed["id"]]
+    assert longer  # removed in the first call
+
+
+async def test_imported_items_carry_order_number(hass: HomeAssistant, tmp_path):
+    FakeIMAP.mailboxes["INBOX"] = {
+        1: _mail("Ihre Bestellung bei MyShop", "MyShop <order@myshop.de>",
+                 "Bestellung 12345\r\n\r\n1 x Akku-Staubsauger X5    249,00 EUR", "o1@x"),
+    }
+    entry = await _setup(hass, tmp_path, [_account()])
+    await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
+    assert [i["order_number"] for i in await entry.runtime_data.async_list()] == ["12345"]

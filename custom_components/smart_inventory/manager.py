@@ -95,12 +95,88 @@ class InventoryManager:
 
     # -- items -------------------------------------------------------------
     async def async_list(self, **filters: Any) -> list[dict[str, Any]]:
+        """Items matching the filters; duplicates are marked and kept together.
+
+        ``duplicates=True`` returns only items that belong to a duplicate group
+        (same order number and price, see InventoryDB.duplicate_groups).
+        """
+        only_duplicates = filters.pop("duplicates", False)
         items = await self._run(self.db.list_items, **filters)
+        groups = await self._run(self.db.duplicate_groups)
+        for item in items:
+            key, size = groups.get(item["id"], (None, 0))
+            item["duplicate_group"] = key
+            item["duplicate_count"] = size
+        if only_duplicates:
+            items = [i for i in items if i["duplicate_group"]]
+        # members of a group follow the first one in the (name-sorted) list
+        first: dict[str, int] = {}
+        for index, item in enumerate(items):
+            if item["duplicate_group"]:
+                first.setdefault(item["duplicate_group"], index)
+        order = {
+            item["id"]: (first.get(item["duplicate_group"], index), index)
+            for index, item in enumerate(items)
+        }
+        items.sort(key=lambda i: order[i["id"]])
         return [self._enrich(i) for i in items]
 
     async def async_get(self, item_id: str) -> dict[str, Any]:
         item = await self._run(self.db.get_item, item_id)
+        groups = await self._run(self.db.duplicate_groups)
+        key, size = groups.get(item_id, (None, 0))
+        item["duplicate_group"] = key
+        item["duplicate_count"] = size
+        item["duplicates"] = (
+            [
+                {k: other[k] for k in ("id", "name", "status", "purchase_date", "purchase_price")}
+                for other in await self._run(self.db.list_items)
+                if other["id"] != item_id and groups.get(other["id"], (None,))[0] == key
+            ]
+            if key
+            else []
+        )
         return self._enrich(item)
+
+    async def async_resolve_duplicates(self, keep_id: str | None = None) -> int:
+        """Delete unconfirmed duplicates; returns how many were removed.
+
+        With keep_id only that item's group is resolved and keep_id survives.
+        Otherwise one item per group is kept: a confirmed one if there is one,
+        else the one with the most complete (longest) name.
+        """
+        groups = await self._run(self.db.duplicate_groups)
+        items = {i["id"]: i for i in await self._run(self.db.list_items)}
+        members: dict[str, list[dict[str, Any]]] = {}
+        for item_id, (key, _size) in groups.items():
+            if item_id in items:
+                members.setdefault(key, []).append(items[item_id])
+        if keep_id is not None:
+            if keep_id not in groups:
+                return 0
+            members = {groups[keep_id][0]: members[groups[keep_id][0]]}
+        delete: list[str] = []
+        for group in members.values():
+            if keep_id is not None:
+                keep = keep_id
+            else:
+                keep = max(
+                    group,
+                    key=lambda i: (i["status"] != "pending", len(i["name"] or ""), i["created_at"] or ""),
+                )["id"]
+            delete += [i["id"] for i in group if i["id"] != keep and i["status"] == "pending"]
+        if not delete:
+            return 0
+
+        def _apply() -> list[str]:
+            files: list[str] = []
+            for item_id in delete:
+                files += self.db.delete_item(item_id)
+            return files
+
+        await self._run(self._remove_files, await self._run(_apply))
+        self._notify("duplicates_resolved")
+        return len(delete)
 
     async def async_add(self, data: dict[str, Any]) -> dict[str, Any]:
         item = await self._run(self.db.add_item, data)

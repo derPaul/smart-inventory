@@ -144,3 +144,46 @@ def test_mail_bookkeeping(db):
                 result="none", item_count=0)
     assert db.mail_seen("<m>")
     assert db.mail_log()[0]["subject"] == "s"
+
+
+def test_migration_v3_order_number_and_clean_names(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "v2.db")
+    db = InventoryDB(path)
+    db.open()
+    db.close()
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "DROP INDEX idx_items_order; ALTER TABLE items DROP COLUMN order_number;"
+        "INSERT INTO items (id, name, notes, source, created_at, updated_at) VALUES"
+        " ('a', '<td>sG-Pb-Dd-22x22-HoWe </td>',"
+        "  'Betreff: x\nBestellnummer: 303-123\n', 'email', 'x', 'x'),"
+        " ('b', 'Amazon eero 6+ Mesh-WLAN-Router |...', 'kein Hinweis', 'email', 'x', 'x'),"
+        " ('c', '<b>manuell</b>', 'Bestellnummer: 1', 'manual', 'x', 'x');"
+        "PRAGMA user_version = 2;"
+    )
+    conn.close()
+    db = InventoryDB(path)
+    db.open()
+    a, b, c = (db.get_item(i) for i in "abc")
+    assert (a["name"], a["order_number"]) == ("sG-Pb-Dd-22x22-HoWe", "303-123")
+    assert (b["name"], b["order_number"]) == ("Amazon eero 6+ Mesh-WLAN-Router", None)
+    assert c["name"] == "<b>manuell</b>"  # manual entries stay untouched
+    db.close()
+
+
+def test_duplicate_groups(db):
+    one = db.add_item({"name": "LG OLED55CX9LA Fernseher", "order_number": "305-99",
+                       "purchase_price": 1399, "status": "pending"})
+    two = db.add_item({"name": "LG OLED55CX9LA 139 cm", "order_number": "305-99 ",
+                       "purchase_price": "1399,00", "status": "pending"})
+    db.add_item({"name": "Fernbedienung", "order_number": "305-99", "purchase_price": 19.99})
+    db.add_item({"name": "Ohne Nummer", "purchase_price": 1399})
+    gone = db.add_item({"name": "Alt", "order_number": "305-99", "purchase_price": 1399,
+                        "status": "disposed"})
+    groups = db.duplicate_groups()
+    assert set(groups) == {one["id"], two["id"]}
+    assert groups[one["id"]] == ("305-99|1399.00", 2)
+    assert gone["id"] not in groups
+    assert [i["id"] for i in db.list_items(search="305-99")][:1]

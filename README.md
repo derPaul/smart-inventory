@@ -103,6 +103,17 @@ Zusätzlich übernommen: Händler, Kaufdatum, Bestellnummer, Menge und **PDF-Rec
 liegt), und dieselbe Bestellung erzeugt keine doppelten Artikel, z. B. aus Bestell- und
 Versandbestätigung. Verworfene Artikel kommen nicht wieder.
 
+**Doubletten-Kontrolle:** Haben zwei Einträge dieselbe Bestellnummer und denselben Preis,
+ist es in der Regel derselbe Artikel unter leicht anderem Namen. Solche Einträge werden in
+der Liste gruppiert und als „Doublette ×N“ markiert. Mit „Nur Doubletten“ siehst du nur
+diese; „Doubletten bereinigen“ behält pro Gruppe einen Eintrag (bestätigte zuerst, sonst den
+vollständigsten Namen), in der Detailansicht wählst du mit „Diesen behalten“ selbst.
+Bestätigte Artikel werden dabei nie gelöscht.
+
+**Saubere Bezeichnungen:** HTML-Reste, Entities, Klammern und abgeschnittene Endungen
+(„|...“) werden entfernt; Feldzeilen wie „Größe: S/M“ oder „Lieferart: …“ gelten nicht als
+Artikel.
+
 **Abruf:** standardmäßig stündlich (einstellbar, 0 = nur manuell), über den Button
 „✉ E-Mails prüfen“ im Panel oder die Aktion `smart_inventory.scan_email`. Beim ersten
 Abruf wird 90 Tage zurückgesucht (einstellbar). „Protokoll“ im Panel zeigt, welche Mails

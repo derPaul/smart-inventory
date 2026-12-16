@@ -35,6 +35,7 @@ ITEM_SCHEMA = {
     vol.Optional("depreciation_years"): _OPT_NUM,
     vol.Optional("warranty_until"): _OPT_STR,
     vol.Optional("shop"): _OPT_STR,
+    vol.Optional("order_number"): _OPT_STR,
     vol.Optional("notes"): _OPT_STR,
     vol.Optional("status"): vol.In(STATUSES),
 }
@@ -66,12 +67,15 @@ def _handle_errors(
         vol.Optional("area_id"): str,
         vol.Optional("status"): str,
         vol.Optional("search"): str,
+        vol.Optional("duplicates"): bool,
     }
 )
 @websocket_api.async_response
 @_handle_errors
 async def ws_list(hass, connection, msg):
-    filters = {k: msg[k] for k in ("category", "area_id", "status", "search") if k in msg}
+    filters = {
+        k: msg[k] for k in ("category", "area_id", "status", "search", "duplicates") if k in msg
+    }
     manager = get_manager(hass)
     connection.send_result(
         msg["id"],
@@ -184,6 +188,20 @@ async def ws_bulk(hass, connection, msg):
     connection.send_result(msg["id"], {"count": count})
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/resolve_duplicates",
+        vol.Optional("keep_id"): str,
+    }
+)
+@websocket_api.async_response
+@_handle_errors
+async def ws_resolve_duplicates(hass, connection, msg):
+    """Discard unconfirmed duplicates (of one group with keep_id, else of all)."""
+    count = await get_manager(hass).async_resolve_duplicates(msg.get("keep_id"))
+    connection.send_result(msg["id"], {"count": count})
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/scan_email"})
 @websocket_api.async_response
 @_handle_errors
@@ -223,5 +241,6 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_scan_email,
         ws_mail_status,
         ws_bulk,
+        ws_resolve_duplicates,
     ):
         websocket_api.async_register_command(hass, handler)
