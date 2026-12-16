@@ -1,0 +1,8 @@
+{
+  "services": {
+    "add_item": { "service": "mdi:package-variant-plus" },
+    "update_item": { "service": "mdi:package-variant" },
+    "remove_item": { "service": "mdi:package-variant-remove" },
+    "add_manual": { "service": "mdi:book-open-variant" }
+  }
+}

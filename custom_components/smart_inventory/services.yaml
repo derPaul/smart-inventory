@@ -1,0 +1,175 @@
+add_item:
+  fields:
+    name:
+      required: true
+      example: "Waschmaschine"
+      selector:
+        text:
+    manufacturer:
+      selector:
+        text:
+    model:
+      selector:
+        text:
+    serial_number:
+      selector:
+        text:
+    manufacturer_url:
+      selector:
+        text:
+          type: url
+    category:
+      example: "Haushaltsgeräte"
+      selector:
+        text:
+    area_id:
+      selector:
+        area:
+    location:
+      example: "Regal links, 2. Fach"
+      selector:
+        text:
+    purchase_date:
+      selector:
+        date:
+    purchase_price:
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          step: 0.01
+          mode: box
+    current_value:
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          step: 0.01
+          mode: box
+    depreciation_years:
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 0.5
+          mode: box
+    warranty_until:
+      selector:
+        date:
+    shop:
+      selector:
+        text:
+    notes:
+      selector:
+        text:
+          multiline: true
+    status:
+      selector:
+        select:
+          options:
+            - active
+            - pending
+            - disposed
+    source:
+      advanced: true
+      selector:
+        text:
+    source_ref:
+      advanced: true
+      selector:
+        text:
+
+update_item:
+  fields:
+    item_id:
+      required: true
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    manufacturer:
+      selector:
+        text:
+    model:
+      selector:
+        text:
+    serial_number:
+      selector:
+        text:
+    manufacturer_url:
+      selector:
+        text:
+          type: url
+    category:
+      selector:
+        text:
+    area_id:
+      selector:
+        area:
+    location:
+      selector:
+        text:
+    purchase_date:
+      selector:
+        date:
+    purchase_price:
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          step: 0.01
+          mode: box
+    current_value:
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          step: 0.01
+          mode: box
+    depreciation_years:
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 0.5
+          mode: box
+    warranty_until:
+      selector:
+        date:
+    shop:
+      selector:
+        text:
+    notes:
+      selector:
+        text:
+          multiline: true
+    status:
+      selector:
+        select:
+          options:
+            - active
+            - pending
+            - disposed
+
+remove_item:
+  fields:
+    item_id:
+      required: true
+      selector:
+        text:
+
+add_manual:
+  fields:
+    item_id:
+      required: true
+      selector:
+        text:
+    url:
+      required: true
+      selector:
+        text:
+          type: url
+    title:
+      selector:
+        text:

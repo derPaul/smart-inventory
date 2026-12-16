@@ -1,0 +1,234 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Smart Inventory",
+        "description": "Einstellungen für die Zeitwert-Berechnung.",
+        "data": {
+          "default_depreciation_years": "Standard-Nutzungsdauer (Jahre)",
+          "residual_percent": "Mindest-Restwert"
+        },
+        "data_description": {
+          "default_depreciation_years": "Wird für die Berechnung des Zeitwerts verwendet, wenn beim Artikel nichts angegeben ist.",
+          "residual_percent": "Der Zeitwert fällt nie unter diesen Anteil des Kaufpreises."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Smart Inventory",
+        "data": {
+          "default_depreciation_years": "Standard-Nutzungsdauer (Jahre)",
+          "residual_percent": "Mindest-Restwert"
+        },
+        "data_description": {
+          "default_depreciation_years": "Wird für die Berechnung des Zeitwerts verwendet, wenn beim Artikel nichts angegeben ist.",
+          "residual_percent": "Der Zeitwert fällt nie unter diesen Anteil des Kaufpreises."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "item_count": {
+        "name": "Artikel"
+      },
+      "purchase_total": {
+        "name": "Kaufwert gesamt"
+      },
+      "current_total": {
+        "name": "Zeitwert gesamt"
+      },
+      "pending": {
+        "name": "Zu prüfende Artikel"
+      }
+    }
+  },
+  "services": {
+    "add_item": {
+      "name": "Artikel hinzufügen",
+      "description": "Fügt einen Artikel zum Inventar hinzu.",
+      "fields": {
+        "name": {
+          "name": "Bezeichnung",
+          "description": "Name des Artikels."
+        },
+        "manufacturer": {
+          "name": "Hersteller",
+          "description": "Hersteller"
+        },
+        "model": {
+          "name": "Modell",
+          "description": "Modell"
+        },
+        "serial_number": {
+          "name": "Seriennummer",
+          "description": "Seriennummer"
+        },
+        "manufacturer_url": {
+          "name": "Herstellerlink",
+          "description": "Produktseite beim Hersteller."
+        },
+        "category": {
+          "name": "Kategorie",
+          "description": "Kategorie"
+        },
+        "area_id": {
+          "name": "Raum",
+          "description": "Bereich in Home Assistant."
+        },
+        "location": {
+          "name": "Ort im Raum",
+          "description": "Genauer Lagerort, z. B. Schrank/Regal."
+        },
+        "purchase_date": {
+          "name": "Kaufdatum",
+          "description": "Kaufdatum"
+        },
+        "purchase_price": {
+          "name": "Kaufwert",
+          "description": "Kaufwert"
+        },
+        "current_value": {
+          "name": "Zeitwert (manuell)",
+          "description": "Leer lassen, um den Zeitwert automatisch zu berechnen."
+        },
+        "depreciation_years": {
+          "name": "Nutzungsdauer (Jahre)",
+          "description": "Für die lineare Abschreibung."
+        },
+        "warranty_until": {
+          "name": "Garantie bis",
+          "description": "Garantie bis"
+        },
+        "shop": {
+          "name": "Händler",
+          "description": "Händler"
+        },
+        "notes": {
+          "name": "Notizen",
+          "description": "Notizen"
+        },
+        "status": {
+          "name": "Status",
+          "description": "Status"
+        },
+        "source": {
+          "name": "Quelle",
+          "description": "z. B. email."
+        },
+        "source_ref": {
+          "name": "Quell-Referenz",
+          "description": "Eindeutige Referenz (z. B. Message-ID), verhindert Duplikate."
+        }
+      }
+    },
+    "update_item": {
+      "name": "Artikel ändern",
+      "description": "Ändert einen bestehenden Artikel.",
+      "fields": {
+        "item_id": {
+          "name": "Artikel-ID",
+          "description": "ID des Artikels (siehe Panel)."
+        },
+        "name": {
+          "name": "Bezeichnung",
+          "description": "Name des Artikels."
+        },
+        "manufacturer": {
+          "name": "Hersteller",
+          "description": "Hersteller"
+        },
+        "model": {
+          "name": "Modell",
+          "description": "Modell"
+        },
+        "serial_number": {
+          "name": "Seriennummer",
+          "description": "Seriennummer"
+        },
+        "manufacturer_url": {
+          "name": "Herstellerlink",
+          "description": "Produktseite beim Hersteller."
+        },
+        "category": {
+          "name": "Kategorie",
+          "description": "Kategorie"
+        },
+        "area_id": {
+          "name": "Raum",
+          "description": "Bereich in Home Assistant."
+        },
+        "location": {
+          "name": "Ort im Raum",
+          "description": "Genauer Lagerort, z. B. Schrank/Regal."
+        },
+        "purchase_date": {
+          "name": "Kaufdatum",
+          "description": "Kaufdatum"
+        },
+        "purchase_price": {
+          "name": "Kaufwert",
+          "description": "Kaufwert"
+        },
+        "current_value": {
+          "name": "Zeitwert (manuell)",
+          "description": "Leer lassen, um den Zeitwert automatisch zu berechnen."
+        },
+        "depreciation_years": {
+          "name": "Nutzungsdauer (Jahre)",
+          "description": "Für die lineare Abschreibung."
+        },
+        "warranty_until": {
+          "name": "Garantie bis",
+          "description": "Garantie bis"
+        },
+        "shop": {
+          "name": "Händler",
+          "description": "Händler"
+        },
+        "notes": {
+          "name": "Notizen",
+          "description": "Notizen"
+        },
+        "status": {
+          "name": "Status",
+          "description": "Status"
+        }
+      }
+    },
+    "remove_item": {
+      "name": "Artikel löschen",
+      "description": "Löscht einen Artikel inkl. Anleitungen.",
+      "fields": {
+        "item_id": {
+          "name": "Artikel-ID",
+          "description": "ID des Artikels (siehe Panel)."
+        }
+      }
+    },
+    "add_manual": {
+      "name": "Anleitung verknüpfen",
+      "description": "Verknüpft eine Anleitung (URL) mit einem Artikel.",
+      "fields": {
+        "item_id": {
+          "name": "Artikel-ID",
+          "description": "ID des Artikels (siehe Panel)."
+        },
+        "url": {
+          "name": "URL",
+          "description": "Link zur Anleitung (PDF/Webseite)."
+        },
+        "title": {
+          "name": "Titel",
+          "description": "Titel"
+        }
+      }
+    }
+  }
+}

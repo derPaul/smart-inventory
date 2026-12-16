@@ -1,0 +1,234 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Smart Inventory",
+        "description": "Settings for current value calculation.",
+        "data": {
+          "default_depreciation_years": "Default useful life (years)",
+          "residual_percent": "Minimum residual value"
+        },
+        "data_description": {
+          "default_depreciation_years": "Used to calculate the current value when the item has no own value.",
+          "residual_percent": "The current value never drops below this share of the purchase price."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Smart Inventory",
+        "data": {
+          "default_depreciation_years": "Default useful life (years)",
+          "residual_percent": "Minimum residual value"
+        },
+        "data_description": {
+          "default_depreciation_years": "Used to calculate the current value when the item has no own value.",
+          "residual_percent": "The current value never drops below this share of the purchase price."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "item_count": {
+        "name": "Items"
+      },
+      "purchase_total": {
+        "name": "Total purchase value"
+      },
+      "current_total": {
+        "name": "Total current value"
+      },
+      "pending": {
+        "name": "Items to review"
+      }
+    }
+  },
+  "services": {
+    "add_item": {
+      "name": "Add item",
+      "description": "Adds an item to the inventory.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name of the item."
+        },
+        "manufacturer": {
+          "name": "Manufacturer",
+          "description": "Manufacturer"
+        },
+        "model": {
+          "name": "Model",
+          "description": "Model"
+        },
+        "serial_number": {
+          "name": "Serial number",
+          "description": "Serial number"
+        },
+        "manufacturer_url": {
+          "name": "Manufacturer link",
+          "description": "Product page of the manufacturer."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category"
+        },
+        "area_id": {
+          "name": "Area",
+          "description": "Home Assistant area."
+        },
+        "location": {
+          "name": "Location",
+          "description": "Exact spot, e.g. cupboard/shelf."
+        },
+        "purchase_date": {
+          "name": "Purchase date",
+          "description": "Purchase date"
+        },
+        "purchase_price": {
+          "name": "Purchase price",
+          "description": "Purchase price"
+        },
+        "current_value": {
+          "name": "Current value (manual)",
+          "description": "Leave empty to calculate it automatically."
+        },
+        "depreciation_years": {
+          "name": "Useful life (years)",
+          "description": "Used for linear depreciation."
+        },
+        "warranty_until": {
+          "name": "Warranty until",
+          "description": "Warranty until"
+        },
+        "shop": {
+          "name": "Shop",
+          "description": "Shop"
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Notes"
+        },
+        "status": {
+          "name": "Status",
+          "description": "Status"
+        },
+        "source": {
+          "name": "Source",
+          "description": "e.g. email."
+        },
+        "source_ref": {
+          "name": "Source reference",
+          "description": "Unique reference (e.g. message ID), prevents duplicates."
+        }
+      }
+    },
+    "update_item": {
+      "name": "Update item",
+      "description": "Updates an existing item.",
+      "fields": {
+        "item_id": {
+          "name": "Item ID",
+          "description": "ID of the item (see panel)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name of the item."
+        },
+        "manufacturer": {
+          "name": "Manufacturer",
+          "description": "Manufacturer"
+        },
+        "model": {
+          "name": "Model",
+          "description": "Model"
+        },
+        "serial_number": {
+          "name": "Serial number",
+          "description": "Serial number"
+        },
+        "manufacturer_url": {
+          "name": "Manufacturer link",
+          "description": "Product page of the manufacturer."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Category"
+        },
+        "area_id": {
+          "name": "Area",
+          "description": "Home Assistant area."
+        },
+        "location": {
+          "name": "Location",
+          "description": "Exact spot, e.g. cupboard/shelf."
+        },
+        "purchase_date": {
+          "name": "Purchase date",
+          "description": "Purchase date"
+        },
+        "purchase_price": {
+          "name": "Purchase price",
+          "description": "Purchase price"
+        },
+        "current_value": {
+          "name": "Current value (manual)",
+          "description": "Leave empty to calculate it automatically."
+        },
+        "depreciation_years": {
+          "name": "Useful life (years)",
+          "description": "Used for linear depreciation."
+        },
+        "warranty_until": {
+          "name": "Warranty until",
+          "description": "Warranty until"
+        },
+        "shop": {
+          "name": "Shop",
+          "description": "Shop"
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Notes"
+        },
+        "status": {
+          "name": "Status",
+          "description": "Status"
+        }
+      }
+    },
+    "remove_item": {
+      "name": "Remove item",
+      "description": "Deletes an item including its manuals.",
+      "fields": {
+        "item_id": {
+          "name": "Item ID",
+          "description": "ID of the item (see panel)."
+        }
+      }
+    },
+    "add_manual": {
+      "name": "Add manual",
+      "description": "Links a manual (URL) to an item.",
+      "fields": {
+        "item_id": {
+          "name": "Item ID",
+          "description": "ID of the item (see panel)."
+        },
+        "url": {
+          "name": "URL",
+          "description": "Link to the manual (PDF/web page)."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Title"
+        }
+      }
+    }
+  }
+}

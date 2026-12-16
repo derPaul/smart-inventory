@@ -1,0 +1,384 @@
+"""SQLite storage layer for Smart Inventory.
+
+This module is intentionally free of Home Assistant imports so it can be
+unit-tested on its own. All methods are blocking and must be run in an
+executor when called from the event loop.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+import sqlite3
+import threading
+from typing import Any
+import uuid
+
+SCHEMA_VERSION = 1
+
+ITEM_FIELDS: tuple[str, ...] = (
+    "name",
+    "manufacturer",
+    "model",
+    "serial_number",
+    "manufacturer_url",
+    "category",
+    "area_id",
+    "location",
+    "purchase_date",
+    "purchase_price",
+    "current_value",
+    "depreciation_years",
+    "warranty_until",
+    "shop",
+    "notes",
+    "status",
+    "source",
+    "source_ref",
+)
+
+NUMERIC_FIELDS = {"purchase_price", "current_value", "depreciation_years"}
+DATE_FIELDS = {"purchase_date", "warranty_until"}
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS items (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    manufacturer TEXT,
+    model TEXT,
+    serial_number TEXT,
+    manufacturer_url TEXT,
+    category TEXT,
+    area_id TEXT,
+    location TEXT,
+    purchase_date TEXT,
+    purchase_price REAL,
+    current_value REAL,
+    depreciation_years REAL,
+    warranty_until TEXT,
+    shop TEXT,
+    notes TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    source TEXT NOT NULL DEFAULT 'manual',
+    source_ref TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_items_category ON items(category);
+CREATE INDEX IF NOT EXISTS idx_items_area ON items(area_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_items_source_ref
+    ON items(source, source_ref) WHERE source_ref IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS manuals (
+    id TEXT PRIMARY KEY,
+    item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    url TEXT,
+    filename TEXT,
+    content_type TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_manuals_item ON manuals(item_id);
+"""
+
+
+class InventoryError(Exception):
+    """Base error."""
+
+
+class ItemNotFound(InventoryError):
+    """Item or manual does not exist."""
+
+
+class DuplicateItem(InventoryError):
+    """An item with the same source reference already exists."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _parse_date(value: Any) -> date | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def compute_current_value(
+    item: dict[str, Any],
+    *,
+    default_years: float,
+    residual_percent: float = 0,
+    today: date | None = None,
+) -> float | None:
+    """Return the Zeitwert (current value) of an item.
+
+    A manually entered ``current_value`` always wins. Otherwise a linear
+    depreciation over ``depreciation_years`` (or the default) is applied,
+    never falling below ``residual_percent`` of the purchase price.
+    """
+    if item.get("current_value") is not None:
+        return round(float(item["current_value"]), 2)
+    price = item.get("purchase_price")
+    if price is None:
+        return None
+    price = float(price)
+    bought = _parse_date(item.get("purchase_date"))
+    years = item.get("depreciation_years") or default_years
+    if bought is None or not years or years <= 0:
+        return round(price, 2)
+    today = today or date.today()
+    age_years = max(0.0, (today - bought).days / 365.25)
+    factor = max(1 - age_years / float(years), residual_percent / 100)
+    return round(price * min(factor, 1.0), 2)
+
+
+def _clean(data: dict[str, Any]) -> dict[str, Any]:
+    """Keep known fields and normalise their types."""
+    out: dict[str, Any] = {}
+    for key, value in data.items():
+        if key not in ITEM_FIELDS:
+            continue
+        if isinstance(value, str):
+            value = value.strip()
+        if value == "":
+            value = None
+        if value is not None and key in NUMERIC_FIELDS:
+            value = float(str(value).replace(",", "."))
+        if value is not None and key in DATE_FIELDS:
+            value = _parse_date(value).isoformat()
+        out[key] = value
+    return out
+
+
+class InventoryDB:
+    """Thin, thread-safe wrapper around the SQLite database."""
+
+    def __init__(self, path: str) -> None:
+        self._path = path
+        self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
+
+    # -- lifecycle ---------------------------------------------------------
+    def open(self) -> None:
+        conn = sqlite3.connect(self._path, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.executescript(_SCHEMA)
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.commit()
+        self._conn = conn
+
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        if self._conn is None:
+            raise InventoryError("Database is not open")
+        return self._conn
+
+    # -- items -------------------------------------------------------------
+    def list_items(
+        self,
+        *,
+        category: str | None = None,
+        area_id: str | None = None,
+        status: str | None = None,
+        search: str | None = None,
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM items WHERE 1=1"
+        args: list[Any] = []
+        if category:
+            sql += " AND category = ?"
+            args.append(category)
+        if area_id:
+            sql += " AND area_id = ?"
+            args.append(area_id)
+        if status:
+            sql += " AND status = ?"
+            args.append(status)
+        if search:
+            like = f"%{search}%"
+            sql += (
+                " AND (name LIKE ? OR manufacturer LIKE ? OR model LIKE ?"
+                " OR serial_number LIKE ? OR location LIKE ? OR notes LIKE ?)"
+            )
+            args.extend([like] * 6)
+        sql += " ORDER BY name COLLATE NOCASE"
+        with self._lock:
+            rows = self.conn.execute(sql, args).fetchall()
+            items = [dict(r) for r in rows]
+            counts = dict(
+                self.conn.execute(
+                    "SELECT item_id, COUNT(*) FROM manuals GROUP BY item_id"
+                ).fetchall()
+            )
+        for item in items:
+            item["manual_count"] = counts.get(item["id"], 0)
+        return items
+
+    def get_item(self, item_id: str) -> dict[str, Any]:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT * FROM items WHERE id = ?", (item_id,)
+            ).fetchone()
+            if row is None:
+                raise ItemNotFound(item_id)
+            item = dict(row)
+            item["manuals"] = self._manuals_for(item_id)
+        item["manual_count"] = len(item["manuals"])
+        return item
+
+    def add_item(self, data: dict[str, Any]) -> dict[str, Any]:
+        values = _clean(data)
+        if not values.get("name"):
+            raise InventoryError("name is required")
+        values.setdefault("status", "active")
+        values.setdefault("source", "manual")
+        item_id = uuid.uuid4().hex
+        now = _now()
+        values.update(id=item_id, created_at=now, updated_at=now)
+        cols = ", ".join(values)
+        marks = ", ".join("?" for _ in values)
+        with self._lock:
+            try:
+                self.conn.execute(
+                    f"INSERT INTO items ({cols}) VALUES ({marks})",
+                    list(values.values()),
+                )
+            except sqlite3.IntegrityError as err:
+                raise DuplicateItem(str(err)) from err
+            self.conn.commit()
+        return self.get_item(item_id)
+
+    def update_item(self, item_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        values = _clean(data)
+        if "name" in values and not values["name"]:
+            raise InventoryError("name must not be empty")
+        if not values:
+            return self.get_item(item_id)
+        values["updated_at"] = _now()
+        assignments = ", ".join(f"{k} = ?" for k in values)
+        with self._lock:
+            cur = self.conn.execute(
+                f"UPDATE items SET {assignments} WHERE id = ?",
+                [*values.values(), item_id],
+            )
+            if cur.rowcount == 0:
+                raise ItemNotFound(item_id)
+            self.conn.commit()
+        return self.get_item(item_id)
+
+    def delete_item(self, item_id: str) -> list[str]:
+        """Delete an item and return the stored manual filenames to remove."""
+        with self._lock:
+            files = [
+                r[0]
+                for r in self.conn.execute(
+                    "SELECT filename FROM manuals WHERE item_id = ?"
+                    " AND filename IS NOT NULL",
+                    (item_id,),
+                )
+            ]
+            cur = self.conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+            if cur.rowcount == 0:
+                raise ItemNotFound(item_id)
+            self.conn.commit()
+        return files
+
+    def find_by_source_ref(self, source: str, source_ref: str) -> dict | None:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT id FROM items WHERE source = ? AND source_ref = ?",
+                (source, source_ref),
+            ).fetchone()
+        return self.get_item(row[0]) if row else None
+
+    def categories(self) -> list[str]:
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT DISTINCT category FROM items WHERE category IS NOT NULL"
+                " ORDER BY category COLLATE NOCASE"
+            ).fetchall()
+        return [r[0] for r in rows]
+
+    # -- manuals -----------------------------------------------------------
+    def _manuals_for(self, item_id: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM manuals WHERE item_id = ? ORDER BY created_at",
+            (item_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_manual(
+        self,
+        item_id: str,
+        *,
+        title: str,
+        url: str | None = None,
+        filename: str | None = None,
+        content_type: str | None = None,
+    ) -> dict[str, Any]:
+        if not url and not filename:
+            raise InventoryError("url or file is required")
+        manual = {
+            "id": uuid.uuid4().hex,
+            "item_id": item_id,
+            "title": title.strip() or (filename or url),
+            "url": url,
+            "filename": filename,
+            "content_type": content_type,
+            "created_at": _now(),
+        }
+        with self._lock:
+            try:
+                self.conn.execute(
+                    "INSERT INTO manuals (id, item_id, title, url, filename,"
+                    " content_type, created_at) VALUES"
+                    " (:id, :item_id, :title, :url, :filename, :content_type,"
+                    " :created_at)",
+                    manual,
+                )
+            except sqlite3.IntegrityError as err:
+                raise ItemNotFound(item_id) from err
+            self.conn.commit()
+        return manual
+
+    def get_manual(self, manual_id: str) -> dict[str, Any]:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT * FROM manuals WHERE id = ?", (manual_id,)
+            ).fetchone()
+        if row is None:
+            raise ItemNotFound(manual_id)
+        return dict(row)
+
+    def delete_manual(self, manual_id: str) -> str | None:
+        """Delete a manual and return its stored filename (if any)."""
+        manual = self.get_manual(manual_id)
+        with self._lock:
+            self.conn.execute("DELETE FROM manuals WHERE id = ?", (manual_id,))
+            self.conn.commit()
+        return manual["filename"]
+
+    # -- stats -------------------------------------------------------------
+    def all_active(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT * FROM items WHERE status = 'active'"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def pending_count(self) -> int:
+        with self._lock:
+            return self.conn.execute(
+                "SELECT COUNT(*) FROM items WHERE status = 'pending'"
+            ).fetchone()[0]

@@ -1,0 +1,610 @@
+// Smart Inventory sidebar panel – plain web component, no build step needed.
+
+const DOMAIN = "smart_inventory";
+
+const STATUS_LABELS = {
+  active: "Aktiv",
+  pending: "Zu prüfen",
+  disposed: "Ausgemustert",
+};
+
+const FIELDS = [
+  { key: "name", label: "Bezeichnung *", type: "text", required: true, wide: true },
+  { key: "manufacturer", label: "Hersteller", type: "text" },
+  { key: "model", label: "Modell", type: "text" },
+  { key: "manufacturer_url", label: "Herstellerlink", type: "url", wide: true },
+  { key: "category", label: "Kategorie", type: "text", list: "si-categories" },
+  { key: "serial_number", label: "Seriennummer", type: "text" },
+  { key: "area_id", label: "Raum", type: "area" },
+  { key: "location", label: "Ort im Raum (Schrank, Regal …)", type: "text" },
+  { key: "purchase_date", label: "Kaufdatum", type: "date" },
+  { key: "shop", label: "Händler", type: "text" },
+  { key: "purchase_price", label: "Kaufwert", type: "number" },
+  { key: "current_value", label: "Zeitwert (leer = automatisch)", type: "number" },
+  { key: "depreciation_years", label: "Nutzungsdauer in Jahren (leer = Standard)", type: "number" },
+  { key: "warranty_until", label: "Garantie bis", type: "date" },
+  { key: "status", label: "Status", type: "status" },
+  { key: "notes", label: "Notizen", type: "textarea", wide: true },
+];
+
+const esc = (value) =>
+  String(value ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[c]);
+
+const safeUrl = (url) => (/^https?:\/\//i.test(url || "") ? url : null);
+
+class SmartInventoryPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._items = [];
+    this._categories = [];
+    this._stats = { count: 0, purchase_total: 0, current_total: 0, pending: 0 };
+    this._currency = "EUR";
+    this._filters = { search: "", category: "", area_id: "", status: "" };
+    this._detail = null;
+    this._loaded = false;
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) {
+      this._renderShell();
+      this._load();
+      this._subscribe();
+    }
+    const menu = this.shadowRoot.querySelector("ha-menu-button");
+    if (menu) menu.hass = hass;
+  }
+
+  set narrow(narrow) {
+    this._narrow = narrow;
+    const menu = this.shadowRoot.querySelector("ha-menu-button");
+    if (menu) menu.narrow = narrow;
+  }
+
+  disconnectedCallback() {
+    if (this._unsub) {
+      this._unsub();
+      this._unsub = null;
+    }
+  }
+
+  async _subscribe() {
+    try {
+      this._unsub = await this._hass.connection.subscribeEvents(
+        () => this._load(),
+        `${DOMAIN}_changed`
+      );
+    } catch (err) {
+      // Non-admin users may not subscribe to custom events – that's fine.
+    }
+  }
+
+  // ---------------------------------------------------------------- data
+  async _load() {
+    const msg = { type: `${DOMAIN}/list` };
+    for (const [key, value] of Object.entries(this._filters)) {
+      if (value) msg[key] = value;
+    }
+    try {
+      const res = await this._hass.callWS(msg);
+      this._items = res.items;
+      this._categories = res.categories;
+      this._stats = res.stats;
+      this._currency = res.currency || "EUR";
+      this._loaded = true;
+      this._renderList();
+      if (this._detail) await this._openDetail(this._detail.id, true);
+    } catch (err) {
+      this._toast(`Fehler beim Laden: ${err.message || err}`);
+    }
+  }
+
+  _money(value) {
+    if (value === null || value === undefined || value === "") return "–";
+    try {
+      return new Intl.NumberFormat(this._hass.locale?.language || "de", {
+        style: "currency",
+        currency: this._currency,
+      }).format(value);
+    } catch (e) {
+      return `${Number(value).toFixed(2)} ${this._currency}`;
+    }
+  }
+
+  _date(value) {
+    if (!value) return "–";
+    const d = new Date(value);
+    return isNaN(d) ? value : d.toLocaleDateString(this._hass.locale?.language || "de");
+  }
+
+  _areas() {
+    const areas = Object.values(this._hass.areas || {});
+    return areas.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // -------------------------------------------------------------- render
+  _renderShell() {
+    this.shadowRoot.innerHTML = `
+      <style>${STYLE}</style>
+      <div class="toolbar">
+        <ha-menu-button></ha-menu-button>
+        <div class="title">Inventar</div>
+        <button class="primary" id="add">+ Artikel</button>
+      </div>
+      <div class="content">
+        <div class="stats" id="stats"></div>
+        <div class="filters">
+          <input id="search" type="search" placeholder="Suchen (Name, Hersteller, Seriennr., Ort …)">
+          <select id="f-category"></select>
+          <select id="f-area"></select>
+          <select id="f-status">
+            <option value="">Alle Status</option>
+            ${Object.entries(STATUS_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}
+          </select>
+        </div>
+        <div id="list" class="list"></div>
+      </div>
+      <dialog id="edit"></dialog>
+      <dialog id="detail"></dialog>
+      <datalist id="si-categories"></datalist>
+      <div id="toast" class="toast"></div>
+    `;
+    const root = this.shadowRoot;
+    const menu = root.querySelector("ha-menu-button");
+    menu.hass = this._hass;
+    menu.narrow = this._narrow;
+    root.getElementById("add").addEventListener("click", () => this._openEdit(null));
+    let timer;
+    root.getElementById("search").addEventListener("input", (ev) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        this._filters.search = ev.target.value.trim();
+        this._load();
+      }, 250);
+    });
+    const bindFilter = (id, key) =>
+      root.getElementById(id).addEventListener("change", (ev) => {
+        this._filters[key] = ev.target.value;
+        this._load();
+      });
+    bindFilter("f-category", "category");
+    bindFilter("f-area", "area_id");
+    bindFilter("f-status", "status");
+  }
+
+  _renderFilters() {
+    const root = this.shadowRoot;
+    const cat = root.getElementById("f-category");
+    cat.innerHTML =
+      `<option value="">Alle Kategorien</option>` +
+      this._categories
+        .map((c) => `<option value="${esc(c)}" ${c === this._filters.category ? "selected" : ""}>${esc(c)}</option>`)
+        .join("");
+    const area = root.getElementById("f-area");
+    area.innerHTML =
+      `<option value="">Alle Räume</option>` +
+      this._areas()
+        .map((a) => `<option value="${esc(a.area_id)}" ${a.area_id === this._filters.area_id ? "selected" : ""}>${esc(a.name)}</option>`)
+        .join("");
+    root.getElementById("si-categories").innerHTML = this._categories
+      .map((c) => `<option value="${esc(c)}"></option>`)
+      .join("");
+  }
+
+  _renderList() {
+    const root = this.shadowRoot;
+    const s = this._stats;
+    root.getElementById("stats").innerHTML = `
+      <div class="stat"><span>${s.count}</span>Artikel</div>
+      <div class="stat"><span>${this._money(s.purchase_total)}</span>Kaufwert</div>
+      <div class="stat"><span>${this._money(s.current_total)}</span>Zeitwert</div>
+      <div class="stat ${s.pending ? "warn" : ""}" id="pending-stat"><span>${s.pending}</span>Zu prüfen</div>
+    `;
+    root.getElementById("pending-stat").addEventListener("click", () => {
+      this._filters.status = this._filters.status === "pending" ? "" : "pending";
+      root.getElementById("f-status").value = this._filters.status;
+      this._load();
+    });
+    this._renderFilters();
+
+    const list = root.getElementById("list");
+    if (!this._items.length) {
+      list.innerHTML = `<div class="empty">${
+        this._loaded ? "Keine Artikel gefunden. Lege mit „+ Artikel“ den ersten an." : "Lade …"
+      }</div>`;
+      return;
+    }
+    list.innerHTML = `
+      <table>
+        <thead><tr>
+          <th>Artikel</th><th>Kategorie</th><th>Ort</th>
+          <th class="num">Kaufwert</th><th class="num">Zeitwert</th><th></th>
+        </tr></thead>
+        <tbody>
+        ${this._items
+          .map(
+            (i) => `
+          <tr data-id="${esc(i.id)}" class="${i.status !== "active" ? "status-" + esc(i.status) : ""}">
+            <td>
+              <div class="name">${esc(i.name)}
+                ${i.status !== "active" ? `<span class="badge">${esc(STATUS_LABELS[i.status] || i.status)}</span>` : ""}
+              </div>
+              <div class="sub">${esc([i.manufacturer, i.model].filter(Boolean).join(" · "))}</div>
+            </td>
+            <td>${esc(i.category || "–")}</td>
+            <td>${esc([i.area_name, i.location].filter(Boolean).join(" · ") || "–")}</td>
+            <td class="num">${this._money(i.purchase_price)}</td>
+            <td class="num">${this._money(i.computed_value)}${i.current_value !== null ? " ✎" : ""}</td>
+            <td class="icons">${i.manual_count ? `📄 ${i.manual_count}` : ""}</td>
+          </tr>`
+          )
+          .join("")}
+        </tbody>
+      </table>`;
+    list.querySelectorAll("tr[data-id]").forEach((row) =>
+      row.addEventListener("click", () => this._openDetail(row.dataset.id))
+    );
+  }
+
+  // -------------------------------------------------------------- detail
+  async _openDetail(itemId, refreshOnly = false) {
+    const dialog = this.shadowRoot.getElementById("detail");
+    if (refreshOnly && !dialog.open) return;
+    let item;
+    try {
+      item = await this._hass.callWS({ type: `${DOMAIN}/get`, item_id: itemId });
+    } catch (err) {
+      if (refreshOnly) {
+        dialog.close();
+        this._detail = null;
+        return;
+      }
+      this._toast(`Fehler: ${err.message || err}`);
+      return;
+    }
+    this._detail = item;
+    const url = safeUrl(item.manufacturer_url);
+    const row = (label, value) =>
+      value ? `<div class="row"><div class="label">${label}</div><div>${value}</div></div>` : "";
+    dialog.innerHTML = `
+      <div class="dialog-head">
+        <h2>${esc(item.name)}</h2>
+        <button class="icon" data-act="close" title="Schließen">✕</button>
+      </div>
+      <div class="dialog-body">
+        ${item.status === "pending" ? `<div class="notice">Automatisch erkannt – bitte prüfen und bestätigen.
+            <button class="primary small" data-act="confirm">Bestätigen</button></div>` : ""}
+        ${row("Hersteller", esc(item.manufacturer))}
+        ${row("Modell", esc(item.model))}
+        ${row("Seriennummer", esc(item.serial_number))}
+        ${row("Herstellerlink", url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>` : esc(item.manufacturer_url))}
+        ${row("Kategorie", esc(item.category))}
+        ${row("Ort", esc([item.area_name, item.location].filter(Boolean).join(" · ")))}
+        ${row("Kaufdatum", item.purchase_date ? this._date(item.purchase_date) : "")}
+        ${row("Händler", esc(item.shop))}
+        ${row("Kaufwert", item.purchase_price !== null ? this._money(item.purchase_price) : "")}
+        ${row("Zeitwert", this._money(item.computed_value) + (item.current_value !== null ? " (manuell)" : " (berechnet)"))}
+        ${row("Garantie bis", item.warranty_until ? this._date(item.warranty_until) : "")}
+        ${row("Status", esc(STATUS_LABELS[item.status] || item.status))}
+        ${row("Notizen", esc(item.notes).replace(/\n/g, "<br>"))}
+        ${row("Artikel-ID", `<code>${esc(item.id)}</code>`)}
+
+        <h3>Anleitungen &amp; Dokumente</h3>
+        <ul class="manuals">
+          ${
+            item.manuals.length
+              ? item.manuals
+                  .map(
+                    (m) => `<li>
+                <a href="#" data-manual="${esc(m.id)}">${m.filename ? "📄" : "🔗"} ${esc(m.title)}</a>
+                <button class="icon" data-del-manual="${esc(m.id)}" title="Entfernen">🗑</button>
+              </li>`
+                  )
+                  .join("")
+              : `<li class="sub">Noch keine Anleitungen hinterlegt.</li>`
+          }
+        </ul>
+        <div class="manual-add">
+          <input id="m-title" type="text" placeholder="Titel (optional)">
+          <input id="m-url" type="url" placeholder="https://… Link zur Anleitung">
+          <button data-act="add-url">Link hinzufügen</button>
+          <label class="button">Datei hochladen<input id="m-file" type="file" hidden></label>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button class="danger" data-act="delete">Löschen</button>
+        <span class="spacer"></span>
+        <button class="primary" data-act="edit">Bearbeiten</button>
+      </div>`;
+
+    dialog.querySelector('[data-act="close"]').onclick = () => {
+      dialog.close();
+      this._detail = null;
+    };
+    dialog.querySelector('[data-act="edit"]').onclick = () => {
+      dialog.close();
+      this._openEdit(item);
+    };
+    dialog.querySelector('[data-act="delete"]').onclick = () => this._delete(item);
+    const confirmBtn = dialog.querySelector('[data-act="confirm"]');
+    if (confirmBtn)
+      confirmBtn.onclick = () => this._save(item.id, { status: "active" }, false);
+    dialog.querySelector('[data-act="add-url"]').onclick = () => this._addManualUrl(item.id);
+    dialog.querySelector("#m-file").onchange = (ev) => this._uploadManual(item.id, ev.target.files[0]);
+    dialog.querySelectorAll("[data-manual]").forEach((a) =>
+      a.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        this._openManual(a.dataset.manual);
+      })
+    );
+    dialog.querySelectorAll("[data-del-manual]").forEach((b) =>
+      b.addEventListener("click", () => this._deleteManual(b.dataset.delManual))
+    );
+    if (!dialog.open) dialog.showModal();
+  }
+
+  async _openManual(manualId) {
+    const manual = this._detail?.manuals.find((m) => m.id === manualId);
+    if (manual && !manual.filename) {
+      const url = safeUrl(manual.url);
+      if (url) window.open(url, "_blank", "noopener");
+      return;
+    }
+    // Open the window synchronously so popup blockers don't interfere.
+    const win = window.open("", "_blank");
+    try {
+      const res = await this._hass.callWS({
+        type: "auth/sign_path",
+        path: `/api/${DOMAIN}/manuals/${manualId}`,
+        expires: 300,
+      });
+      if (win) win.location = res.path;
+      else window.location = res.path;
+    } catch (err) {
+      if (win) win.close();
+      this._toast(`Fehler: ${err.message || err}`);
+    }
+  }
+
+  async _addManualUrl(itemId) {
+    const root = this.shadowRoot;
+    const url = root.getElementById("m-url").value.trim();
+    const title = root.getElementById("m-title").value.trim();
+    if (!url) return this._toast("Bitte eine URL eingeben.");
+    try {
+      await this._hass.callWS({ type: `${DOMAIN}/manual_add_url`, item_id: itemId, url, title });
+      await this._openDetail(itemId, true);
+      this._load();
+    } catch (err) {
+      this._toast(`Fehler: ${err.message || err}`);
+    }
+  }
+
+  async _uploadManual(itemId, file) {
+    if (!file) return;
+    const form = new FormData();
+    form.append("item_id", itemId);
+    form.append("title", this.shadowRoot.getElementById("m-title").value.trim() || file.name);
+    form.append("file", file, file.name);
+    try {
+      const res = await this._hass.fetchWithAuth(`/api/${DOMAIN}/manuals/upload`, {
+        method: "POST",
+        body: form,
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || res.statusText);
+      }
+      this._toast("Datei hochgeladen.");
+      await this._openDetail(itemId, true);
+      this._load();
+    } catch (err) {
+      this._toast(`Upload fehlgeschlagen: ${err.message || err}`);
+    }
+  }
+
+  async _deleteManual(manualId) {
+    if (!confirm("Anleitung entfernen?")) return;
+    try {
+      await this._hass.callWS({ type: `${DOMAIN}/manual_delete`, manual_id: manualId });
+      await this._openDetail(this._detail.id, true);
+      this._load();
+    } catch (err) {
+      this._toast(`Fehler: ${err.message || err}`);
+    }
+  }
+
+  async _delete(item) {
+    if (!confirm(`„${item.name}“ wirklich löschen? Hochgeladene Dateien werden ebenfalls entfernt.`)) return;
+    try {
+      await this._hass.callWS({ type: `${DOMAIN}/delete`, item_id: item.id });
+      this.shadowRoot.getElementById("detail").close();
+      this._detail = null;
+      this._toast("Artikel gelöscht.");
+      this._load();
+    } catch (err) {
+      this._toast(`Fehler: ${err.message || err}`);
+    }
+  }
+
+  // ---------------------------------------------------------------- edit
+  _openEdit(item) {
+    const dialog = this.shadowRoot.getElementById("edit");
+    const value = (key) => (item && item[key] !== null && item[key] !== undefined ? item[key] : "");
+    const input = (f) => {
+      const v = esc(value(f.key));
+      switch (f.type) {
+        case "textarea":
+          return `<textarea name="${f.key}" rows="3">${v}</textarea>`;
+        case "area":
+          return `<select name="area_id"><option value="">–</option>${this._areas()
+            .map((a) => `<option value="${esc(a.area_id)}" ${a.area_id === value("area_id") ? "selected" : ""}>${esc(a.name)}</option>`)
+            .join("")}</select>`;
+        case "status": {
+          const current = value("status") || "active";
+          return `<select name="status">${Object.entries(STATUS_LABELS)
+            .map(([k, l]) => `<option value="${k}" ${k === current ? "selected" : ""}>${l}</option>`)
+            .join("")}</select>`;
+        }
+        case "number":
+          return `<input name="${f.key}" type="number" step="0.01" min="0" value="${v}">`;
+        default:
+          return `<input name="${f.key}" type="${f.type}" value="${v}" ${f.required ? "required" : ""} ${
+            f.list ? `list="${f.list}"` : ""
+          }>`;
+      }
+    };
+    dialog.innerHTML = `
+      <form method="dialog">
+        <div class="dialog-head">
+          <h2>${item ? "Artikel bearbeiten" : "Neuer Artikel"}</h2>
+          <button type="button" class="icon" data-act="close">✕</button>
+        </div>
+        <div class="dialog-body grid">
+          ${FIELDS.map((f) => `<label class="${f.wide ? "wide" : ""}">${f.label}${input(f)}</label>`).join("")}
+        </div>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button type="button" data-act="close">Abbrechen</button>
+          <button type="submit" class="primary">Speichern</button>
+        </div>
+      </form>`;
+    dialog.querySelectorAll('[data-act="close"]').forEach((b) => (b.onclick = () => dialog.close()));
+    dialog.querySelector("form").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const data = {};
+      for (const f of FIELDS) {
+        const el = ev.target.elements[f.key];
+        const raw = el.value.trim();
+        if (f.type === "number") data[f.key] = raw === "" ? null : Number(raw);
+        else data[f.key] = raw === "" ? null : raw;
+      }
+      if (!data.name) return this._toast("Bitte eine Bezeichnung angeben.");
+      this._save(item?.id, data, true);
+    });
+    dialog.showModal();
+    dialog.querySelector('input[name="name"]').focus();
+  }
+
+  async _save(itemId, data, fromEditDialog) {
+    try {
+      const saved = await this._hass.callWS(
+        itemId
+          ? { type: `${DOMAIN}/update`, item_id: itemId, ...data }
+          : { type: `${DOMAIN}/create`, ...data }
+      );
+      if (fromEditDialog) this.shadowRoot.getElementById("edit").close();
+      this._toast("Gespeichert.");
+      await this._load();
+      await this._openDetail(saved.id);
+    } catch (err) {
+      this._toast(`Speichern fehlgeschlagen: ${err.message || err}`);
+    }
+  }
+
+  _toast(text) {
+    const el = this.shadowRoot.getElementById("toast");
+    el.textContent = text;
+    el.classList.add("show");
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => el.classList.remove("show"), 3500);
+  }
+}
+
+const STYLE = `
+  :host {
+    display: block;
+    height: 100%;
+    background: var(--primary-background-color);
+    color: var(--primary-text-color);
+    font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif);
+    --si-radius: var(--ha-card-border-radius, 12px);
+  }
+  .toolbar {
+    display: flex; align-items: center; gap: 8px;
+    height: var(--header-height, 56px); padding: 0 12px;
+    background: var(--app-header-background-color, var(--primary-color));
+    color: var(--app-header-text-color, white);
+    border-bottom: var(--app-header-border-bottom, none);
+    box-sizing: border-box;
+  }
+  .title { flex: 1; font-size: 20px; margin-left: 4px; }
+  .content { padding: 16px; max-width: 1200px; margin: 0 auto; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat {
+    background: var(--card-background-color); border-radius: var(--si-radius);
+    padding: 12px 16px; box-shadow: var(--ha-card-box-shadow, none);
+    border: 1px solid var(--divider-color); color: var(--secondary-text-color); font-size: 13px;
+  }
+  .stat span { display: block; font-size: 22px; color: var(--primary-text-color); margin-bottom: 2px; }
+  #pending-stat { cursor: pointer; }
+  .stat.warn span { color: var(--warning-color, #ff9800); }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .filters input { flex: 1 1 260px; }
+  input, select, textarea {
+    font: inherit; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--divider-color); background: var(--card-background-color);
+    color: var(--primary-text-color); box-sizing: border-box;
+  }
+  textarea { resize: vertical; }
+  button, .button {
+    font: inherit; cursor: pointer; border-radius: 8px; padding: 8px 14px;
+    border: 1px solid var(--divider-color); background: var(--card-background-color);
+    color: var(--primary-text-color);
+  }
+  button.primary { background: var(--primary-color); color: var(--text-primary-color, white); border-color: transparent; }
+  .toolbar button.primary { background: rgba(255,255,255,.18); }
+  button.danger { color: var(--error-color, #db4437); }
+  button.small { padding: 4px 10px; margin-left: 8px; }
+  button.icon { border: none; background: none; padding: 4px 8px; font-size: 16px; }
+  .list { background: var(--card-background-color); border-radius: var(--si-radius); border: 1px solid var(--divider-color); overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--divider-color); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; color: var(--secondary-text-color); font-weight: 500; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--secondary-background-color); }
+  tbody tr:last-child td { border-bottom: none; }
+  tr.status-disposed { opacity: .55; }
+  .num { text-align: right; white-space: nowrap; }
+  .icons { white-space: nowrap; color: var(--secondary-text-color); }
+  .name { font-weight: 500; }
+  .sub { font-size: 13px; color: var(--secondary-text-color); }
+  .badge { font-size: 11px; padding: 1px 6px; border-radius: 6px; margin-left: 6px; background: var(--warning-color, #ff9800); color: white; font-weight: 400; }
+  .empty { padding: 32px; text-align: center; color: var(--secondary-text-color); }
+  dialog {
+    border: none; border-radius: var(--si-radius); padding: 0; width: min(720px, 96vw);
+    background: var(--card-background-color); color: var(--primary-text-color);
+    box-shadow: 0 8px 32px rgba(0,0,0,.3);
+  }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  .dialog-head { display: flex; align-items: center; padding: 16px 20px 0; }
+  .dialog-head h2 { flex: 1; margin: 0; font-size: 20px; font-weight: 500; }
+  .dialog-body { padding: 16px 20px; max-height: 70vh; overflow-y: auto; }
+  .dialog-body h3 { font-size: 15px; margin: 20px 0 8px; }
+  .dialog-actions { display: flex; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--divider-color); }
+  .spacer { flex: 1; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .grid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--secondary-text-color); }
+  .grid label.wide { grid-column: 1 / -1; }
+  @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+  .row { display: grid; grid-template-columns: 140px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--divider-color); }
+  .row .label { color: var(--secondary-text-color); font-size: 13px; }
+  .row a, .manuals a { color: var(--primary-color); word-break: break-all; }
+  .notice { background: rgba(255,152,0,.12); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  .manuals { list-style: none; padding: 0; margin: 0 0 8px; }
+  .manuals li { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; }
+  .manual-add { display: flex; flex-wrap: wrap; gap: 8px; }
+  .manual-add input { flex: 1 1 180px; }
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(100px);
+    background: #323232; color: white; padding: 10px 18px; border-radius: 8px;
+    transition: transform .2s; z-index: 10; pointer-events: none;
+  }
+  .toast.show { transform: translateX(-50%) translateY(0); }
+`;
+
+customElements.define("smart-inventory-panel", SmartInventoryPanel);

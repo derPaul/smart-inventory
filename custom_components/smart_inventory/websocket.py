@@ -1,0 +1,171 @@
+"""WebSocket API consumed by the sidebar panel."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from functools import wraps
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+
+from .const import DOMAIN, STATUSES
+from .db import DuplicateItem, InventoryError, ItemNotFound
+from .manager import get_manager
+
+_OPT_STR = vol.Any(None, str)
+_OPT_NUM = vol.Any(None, vol.Coerce(float), "")
+
+ITEM_SCHEMA = {
+    vol.Optional("name"): str,
+    vol.Optional("manufacturer"): _OPT_STR,
+    vol.Optional("model"): _OPT_STR,
+    vol.Optional("serial_number"): _OPT_STR,
+    vol.Optional("manufacturer_url"): _OPT_STR,
+    vol.Optional("category"): _OPT_STR,
+    vol.Optional("area_id"): _OPT_STR,
+    vol.Optional("location"): _OPT_STR,
+    vol.Optional("purchase_date"): _OPT_STR,
+    vol.Optional("purchase_price"): _OPT_NUM,
+    vol.Optional("current_value"): _OPT_NUM,
+    vol.Optional("depreciation_years"): _OPT_NUM,
+    vol.Optional("warranty_until"): _OPT_STR,
+    vol.Optional("shop"): _OPT_STR,
+    vol.Optional("notes"): _OPT_STR,
+    vol.Optional("status"): vol.In(STATUSES),
+}
+
+
+def _handle_errors(
+    func: Callable[[HomeAssistant, websocket_api.ActiveConnection, dict], Awaitable[Any]],
+):
+    """Translate inventory errors into websocket error messages."""
+
+    @wraps(func)
+    async def wrapper(hass, connection, msg):
+        try:
+            await func(hass, connection, msg)
+        except ItemNotFound as err:
+            connection.send_error(msg["id"], "not_found", f"Not found: {err}")
+        except DuplicateItem as err:
+            connection.send_error(msg["id"], "duplicate", str(err))
+        except (InventoryError, ValueError, HomeAssistantError) as err:
+            connection.send_error(msg["id"], "invalid", str(err))
+
+    return wrapper
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/list",
+        vol.Optional("category"): str,
+        vol.Optional("area_id"): str,
+        vol.Optional("status"): str,
+        vol.Optional("search"): str,
+    }
+)
+@websocket_api.async_response
+@_handle_errors
+async def ws_list(hass, connection, msg):
+    filters = {k: msg[k] for k in ("category", "area_id", "status", "search") if k in msg}
+    manager = get_manager(hass)
+    connection.send_result(
+        msg["id"],
+        {
+            "items": await manager.async_list(**filters),
+            "categories": await manager.async_categories(),
+            "stats": await manager.async_stats(),
+            "currency": hass.config.currency,
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/get", vol.Required("item_id"): str}
+)
+@websocket_api.async_response
+@_handle_errors
+async def ws_get(hass, connection, msg):
+    item = await get_manager(hass).async_get(msg["item_id"])
+    connection.send_result(msg["id"], item)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/create", **ITEM_SCHEMA}
+)
+@websocket_api.async_response
+@_handle_errors
+async def ws_create(hass, connection, msg):
+    data = {k: v for k, v in msg.items() if k not in ("id", "type")}
+    item = await get_manager(hass).async_add(data)
+    connection.send_result(msg["id"], item)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/update",
+        vol.Required("item_id"): str,
+        **ITEM_SCHEMA,
+    }
+)
+@websocket_api.async_response
+@_handle_errors
+async def ws_update(hass, connection, msg):
+    data = {k: v for k, v in msg.items() if k not in ("id", "type", "item_id")}
+    item = await get_manager(hass).async_update(msg["item_id"], data)
+    connection.send_result(msg["id"], item)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/delete", vol.Required("item_id"): str}
+)
+@websocket_api.async_response
+@_handle_errors
+async def ws_delete(hass, connection, msg):
+    await get_manager(hass).async_delete(msg["item_id"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/manual_add_url",
+        vol.Required("item_id"): str,
+        vol.Required("url"): vol.Url(),
+        vol.Optional("title", default=""): str,
+    }
+)
+@websocket_api.async_response
+@_handle_errors
+async def ws_manual_add_url(hass, connection, msg):
+    manual = await get_manager(hass).async_add_manual_url(
+        msg["item_id"], msg["title"], msg["url"]
+    )
+    connection.send_result(msg["id"], manual)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/manual_delete", vol.Required("manual_id"): str}
+)
+@websocket_api.async_response
+@_handle_errors
+async def ws_manual_delete(hass, connection, msg):
+    await get_manager(hass).async_delete_manual(msg["manual_id"])
+    connection.send_result(msg["id"])
+
+
+@callback
+def async_register_websocket(hass: HomeAssistant) -> None:
+    """Register all websocket commands."""
+    for handler in (
+        ws_list,
+        ws_get,
+        ws_create,
+        ws_update,
+        ws_delete,
+        ws_manual_add_url,
+        ws_manual_delete,
+    ):
+        websocket_api.async_register_command(hass, handler)
