@@ -491,6 +491,29 @@ async def test_bulk_delete_by_ids(hass: HomeAssistant, tmp_path, hass_ws_client)
     assert [i["id"] for i in await entry.runtime_data.async_list()] == [keep["id"]]
 
 
+async def test_bulk_delete_email_only_keeps_manual_and_manuals(
+    hass: HomeAssistant, tmp_path, hass_ws_client
+):
+    entry = await _setup(hass, tmp_path, [_account()])
+    await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
+    manager = entry.runtime_data
+    mails = await manager.async_list()
+    with_manual = next(i for i in mails if not i["manual_count"])
+    await manager.async_add_manual_url(with_manual["id"], "Anleitung", "https://example.com/a.pdf")
+    mails = await manager.async_list()
+    kept = {i["id"] for i in mails if i["manual_count"]}
+    manual = await manager.async_add({"name": "Selbst angelegt", "status": "pending"})
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": f"{DOMAIN}/bulk", "action": "delete", "status": "pending",
+         "source": "email", "without_manuals": True}
+    )
+    assert (await client.receive_json())["result"]["count"] == len(mails) - len(kept)
+    left = {i["id"] for i in await manager.async_list()}
+    assert with_manual["id"] in kept
+    assert left == kept | {manual["id"]}
+
+
 async def test_duplicates_grouped_and_resolved(hass: HomeAssistant, tmp_path, hass_ws_client):
     entry = await _setup(hass, tmp_path, [_account()])
     manager = entry.runtime_data

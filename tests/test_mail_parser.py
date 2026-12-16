@@ -100,6 +100,8 @@ def test_parse_amount(text, value):
         ("WG: Ihre Bestellung 123", False),
         ("Kurze Erinnerung zu deiner Bestellung bei Zalando.", False),
         ("Geschenk für Deine letzte Bestellung", False),
+        ("Hoppla, deine Bestellung ist noch nicht abgeschlossen", False),
+        ("Passendes Zubehör zu deiner letzten Bestellung", False),
         ("", False),
     ],
 )

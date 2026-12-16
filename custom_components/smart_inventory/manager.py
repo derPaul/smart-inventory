@@ -196,10 +196,16 @@ class InventoryManager:
     async def async_bulk(self, action: str, filters: dict[str, Any]) -> int:
         """Confirm or delete every item matching the filters. Returns count."""
         ids = filters.pop("ids", None)
+        source = filters.pop("source", None)
+        without_manuals = filters.pop("without_manuals", False)
         items = await self._run(self.db.list_items, **filters)
         if ids is not None:
             wanted = set(ids)
             items = [item for item in items if item["id"] in wanted]
+        if source:
+            items = [item for item in items if item.get("source") == source]
+        if without_manuals:
+            items = [item for item in items if not item.get("manual_count")]
 
         def _apply() -> list[str]:
             files: list[str] = []

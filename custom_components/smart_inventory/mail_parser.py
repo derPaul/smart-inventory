@@ -100,6 +100,13 @@ DEFAULT_BLOCKED_SENDERS = (
 
 # Forwarded/replied mails are usually someone else's purchase or a discussion.
 _FORWARD = re.compile(r"^\s*(fwd?|wg|aw|re|tr)\s*:", re.IGNORECASE)
+# Marketing that talks about orders without one: abandoned carts, add-on offers.
+_NOT_A_PURCHASE = re.compile(
+    r"noch nicht abgeschlossen|passendes zubehör|zubehör zu deine|"
+    r"(dein|ihr|im) warenkorb|warenkorb wartet|etwas vergessen|"
+    r"bestellung abschließen|jetzt bestellen|letzte chance",
+    re.IGNORECASE,
+)
 
 # Shipping / payment notices: they may contain items (deduplicated by order
 # number), but never justify a placeholder of their own.
@@ -350,7 +357,7 @@ def is_purchase_candidate(
     subj = _norm(subject).lower()
     if not subj:
         return False
-    if _FORWARD.match(subj):
+    if _FORWARD.match(subj) or _NOT_A_PURCHASE.search(subj):
         return False
     address = _address_in(sender)
     if PROMO_SENDER.search(address.split("@", 1)[0]):
