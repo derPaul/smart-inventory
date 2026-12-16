@@ -39,7 +39,7 @@ type InventoryConfigEntry = ConfigEntry[InventoryManager]
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 PANEL_JS = "smart-inventory-panel.js"
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 FIRST_SCAN_DELAY = 120  # seconds after start-up
 
 

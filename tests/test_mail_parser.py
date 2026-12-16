@@ -233,3 +233,26 @@ def test_total_before_items_still_parses():
     rows = [["Bestellsumme", "59,90 €"], ["Akku-Bohrschrauber", "59,90 €"]]
     items, total = parse_rows(rows)
     assert [i.name for i in items] == ["Akku-Bohrschrauber"]
+
+
+@pytest.mark.parametrize(
+    ("subject", "sender", "shop"),
+    [
+        ("Sie haben eine Bestellung über 533,83 EUR an Apple Store gesendet", "", "Apple Store"),
+        ("Sie haben eine Bestellung über 131,08 EUR an Apple Store übermittelt", "", "Apple Store"),
+        ("Zahlungsinformation zu deiner Bestellung bei Outlet46.de GmbH (fällig am 24.09.2019)",
+         "Klarna | Outlet46.de GmbH", "Outlet46.de GmbH"),
+        ("Deine Zahlungsinformation", "Klarna | Vestiaire Collective", "Vestiaire Collective"),
+        ("ABOUT YOU: Zahlungseingangsbestätigung für Ihre Bestellung vom 30.03.2019",
+         "aboutyou@ratepay.de", "ABOUT YOU"),
+        ("Deine Zahlung", "Klarna", None),
+    ],
+)
+def test_payment_shop(subject, sender, shop):
+    from custom_components.smart_inventory.mail_parser import payment_shop
+
+    assert payment_shop(subject, sender) == shop
+
+
+def test_klarna_monthly_statement_is_no_purchase():
+    assert not is_purchase_candidate("Deine Monatsrechnung", "Klarna <noreply-de@klarna.de>")

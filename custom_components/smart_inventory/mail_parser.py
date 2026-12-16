@@ -65,6 +65,7 @@ DEFAULT_EXCLUDE_KEYWORDS = (
     "feedback",
     "umfrage",
     "wie zufrieden",
+    "monatsrechnung",
     "erinnerung",
     "letzte bestellung",
     "geschenk",
@@ -185,6 +186,33 @@ _SHOP_IN_SUBJECT = re.compile(
     r"(?P<shop>.+?)(?:\s+[–—-]\s+|\s*[|:]|$)",
     re.IGNORECASE,
 )
+_PAID_TO = re.compile(
+    r"\ban\s+(?P<shop>.+?)\s+(?:gesendet|übermittelt|bezahlt|gezahlt)\b", re.IGNORECASE
+)
+_SUBJECT_PREFIX_SHOP = re.compile(r"^(?P<shop>[^:]{2,40}):\s")
+
+
+def _clean_shop(value: str) -> str:
+    value = re.sub(r"\s*\((?:fällig|due)[^)]*\)?", "", value, flags=re.IGNORECASE)
+    return value.strip(" .,:;–—-")
+
+
+def payment_shop(subject: str, sender_name: str) -> str | None:
+    """Shop behind a payment-provider mail (PayPal, Klarna, Ratepay …)."""
+    for pattern in (_PAID_TO, _SHOP_IN_SUBJECT):
+        match = pattern.search(subject)
+        if match and _clean_shop(match.group("shop")):
+            return _clean_shop(match.group("shop"))
+    if "|" in sender_name:  # "Klarna | Vestiaire Collective"
+        shop = _clean_shop(sender_name.split("|", 1)[1])
+        if shop:
+            return shop
+    match = _SUBJECT_PREFIX_SHOP.match(subject)  # "ABOUT YOU: Zahlungseingang …"
+    if match and not _FORWARD.match(subject):
+        return _clean_shop(match.group("shop"))
+    return None
+
+
 # Senders that only send advertising.
 PROMO_SENDER = re.compile(
     r"promo|newsletter|marketing|news@|angebot|deals|werbung|offers|mailing",
@@ -715,9 +743,9 @@ def parse_message(raw: bytes) -> PurchaseMail:
         # PayPal, Klarna & Co.: the shop is named in the subject, the product
         # list (if any) is unreliable – keep only shop, date and amount.
         result.payment_provider = True
-        match = _SHOP_IN_SUBJECT.search(subject)
-        if match:
-            result.shop = match.group("shop").strip(" .")
+        shop = payment_shop(subject, sender_name)
+        if shop:
+            result.shop = shop
         total = parse_rows(rows)[1]
         amounts = [p for p, _ in find_prices(result.text)]
         result.total = total or (max(amounts) if amounts else None)
