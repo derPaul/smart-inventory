@@ -123,7 +123,9 @@ _NON_ITEM = re.compile(
     r"zahlungsart|vorkasse|paypal|kreditkarte|lastschrift|klarna|"
     r"verwendungszweck|ladenbeleg|\bvisa\b|mastercard|maestro|american express|"
     r"\biban\b|\bbic\b|\buvp\b|statt\b|sie zahlen|du zahlst|bezahl|abbuchung|"
-    r"fällig|ratenzahlung|lieferadresse|rechnungsadresse|kontonummer)",
+    r"fällig|ratenzahlung|lieferadresse|rechnungsadresse|kontonummer|"
+    r"kapital|handelsregister|amtsgericht|registergericht|geschäftsführ|"
+    r"sitz der gesellschaft|ust-?id|steuernummer|vorstand|aufsichtsrat)",
     re.IGNORECASE,
 )
 # Headings of recommendation blocks ("Kunden kauften auch …") – everything

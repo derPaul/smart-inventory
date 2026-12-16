@@ -256,3 +256,13 @@ def test_payment_shop(subject, sender, shop):
 
 def test_klarna_monthly_statement_is_no_purchase():
     assert not is_purchase_candidate("Deine Monatsrechnung", "Klarna <noreply-de@klarna.de>")
+
+
+def test_imprint_rows_are_no_items():
+    rows = [
+        ["Seidentuch Carré 90", "450,00 €"],
+        ["Hermès Sellier Kapitalgesellschaft mit einem gezeichneten Kapital von 4.976.000 €"],
+        ["Hermès Sellier, gezeichnetes Kapital 4.976.000 €, Handelsregister Paris"],
+    ]
+    items, _ = parse_rows(rows)
+    assert [i.name for i in items] == ["Seidentuch Carré 90"]
