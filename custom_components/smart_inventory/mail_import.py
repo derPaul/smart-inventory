@@ -206,6 +206,7 @@ class MailImporter:
         self, query: str, limit: int = 3, html_around: str | None = None
     ) -> list[dict[str, Any]]:
         """Find mails containing query and show how they are parsed (read-only)."""
+        from . import VERSION  # noqa: PLC0415 - avoid an import cycle
         out: list[dict[str, Any]] = []
         for account in self.accounts:
             data = account.data
@@ -249,6 +250,8 @@ class MailImporter:
                             {"name": i.name, "price": i.price, "quantity": i.quantity}
                             for i in mail.items
                         ],
+                        "source": mail.source,
+                        "version": VERSION,
                         "rows": mail.text,
                         "html": html,
                     }

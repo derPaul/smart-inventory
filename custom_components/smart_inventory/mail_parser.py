@@ -142,7 +142,7 @@ _RECOMMENDATIONS = re.compile(
     r"customers who (bought|viewed)|recommended for you|you might also like|"
     r"weiter einkaufen|wir freuen uns auf (ihren|deinen|euren) nächsten besuch|"
     r"(top-?)?angebote (des tages )?für (sie|dich)|(dein|ihr) einkaufswagen|"
-    r"angebote des tages)",
+    r"angebote des tages|auf artikel bezogen|die (du|sie) angesehen (hast|haben))",
     re.IGNORECASE,
 )
 # The grand total of an order; product rows after it are advertising.
@@ -156,6 +156,12 @@ _GRAND_TOTAL = re.compile(
 _ITEM_META = re.compile(
     r"^\W*(verkauft von|verkauf durch|versand durch|versendet von|zustand|menge|"
     r"anzahl|lieferung durch|sold by|condition)\b",
+    re.IGNORECASE,
+)
+# A new order section: "Bestellung #" (number in the next row), a number row.
+_ORDER_HEADER = re.compile(
+    r"^\W*(bestellung\s*#?|bestellnummer\s*#?|bestellnr\.?|bestellbestätigung|order\s*#|"
+    r"\d{3}-\d{7}-\d{7})\W*$",
     re.IGNORECASE,
 )
 _LABEL_ONLY = re.compile(
@@ -266,6 +272,7 @@ class PurchaseMail:
     items: list[ParsedItem] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
     method: str = "none"
+    source: str = "html"  # which body part the items came from
     text: str = ""
     payment_provider: bool = False
 
@@ -712,10 +719,11 @@ def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
         if _RECOMMENDATIONS.search(text):
             break
         prices = [p for p, _ in find_prices(text)]
-        if not closed and not prices and _ORDER_NO.search(text):
+        new_section = not prices and (_ORDER_NO.search(text) or _ORDER_HEADER.match(text))
+        if not closed and new_section:
             section_start = len(items)
         if closed:
-            if _ORDER_NO.search(text) and not prices:
+            if new_section:
                 closed = False
                 section_start = len(items)
                 pending_name = pending_qty = None
@@ -925,6 +933,7 @@ def parse_message(raw: bytes) -> PurchaseMail:
     if not items and html and text:
         items, total2 = parse_rows(text_to_rows(text))
         total = total or total2
+        result.source = "text"
     result.items = items
     result.total = total
     result.method = "heuristic" if items else "none"

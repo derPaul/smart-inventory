@@ -377,6 +377,25 @@ def test_amazon_split_order_keeps_both_items():
     ]
 
 
+def test_amazon_2024_order_header_in_own_row():
+    rows = [[r] for r in [
+        "Bestellung #", "028-6893712-4789164", "Bestelldetails anzeigen",
+        "YOODI Reiserucksack Easyjet Handgepä...", "Zustand: Neu", "Verkauft von: YOODI",
+        "Versand durch Amazon", "Menge: 1", "EUR 45,19",
+    ]] + [["Endbetrag inkl. USt.:", "EUR 45,19"]] + [[r] for r in [
+        "Bestellbestätigung", "Bestellung #", "028-9960871-1559518",
+        "Silk'n Ersatzbürstenköpfe, Familienp...", "Zustand: Neu",
+        "Verkauft von: Deltatecc GmbH", "Menge: 1", "EUR 39,99",
+    ]] + [["Endbetrag:", "EUR 39,99"]] + [[r] for r in [
+        "Auf Artikel bezogen, die du angesehen hast", "Bosch Akku Rasentrimmer...", "219,00 €",
+    ]]
+    items, _ = parse_rows(rows)
+    assert [(i.name, i.price) for i in items] == [
+        ("YOODI Reiserucksack Easyjet Handgepä", 45.19),
+        ("Silk'n Ersatzbürstenköpfe, Familienp", 39.99),
+    ]
+
+
 def test_rows_after_grand_total_are_ads():
     items, total = parse_rows([
         ["Akku-Staubsauger X5", "249,00 €"],
