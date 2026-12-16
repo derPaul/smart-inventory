@@ -452,3 +452,13 @@ async def test_bulk_actions(hass: HomeAssistant, tmp_path, hass_ws_client):
     assert (await client.receive_json())["result"]["count"] == 3
     items = await entry.runtime_data.async_list()
     assert {i["status"] for i in items} == {"active"} and len(items) == 3
+
+
+async def test_placeholder_without_total_needs_no_min_price(hass: HomeAssistant, tmp_path):
+    FakeIMAP.mailboxes["INBOX"] = {
+        1: _mail("Vielen Dank für Ihre Bestellung", "Möbelhaus Nord <shop@moebel-nord.de>",
+                 "Wir haben Ihre Bestellung erhalten.", "p1@x"),
+    }
+    entry = await _setup(hass, tmp_path, [_account()], {"min_price": 30})
+    await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
+    assert await entry.runtime_data.async_list() == []

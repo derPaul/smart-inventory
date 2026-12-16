@@ -113,7 +113,7 @@ MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
 
 # Row keywords that mark totals, fees etc. – never a product.
 _NON_ITEM = re.compile(
-    r"(zwischensumme|\bsumme\b|gesamt|\btotal|subtotal|versand|lieferung\b|"
+    r"(zwischensumme|summe\b|gesamt|\d+ ?% ?extra|verkauft von|versandt von|\btotal|subtotal|versand|lieferung\b|"
     r"liefer(kosten|gebühr)|porto|\bmwst|\bust\b|\b(mehrwert|umsatz)?steuer\b|\btax\b|"
     r"rabatt|gutschein|coupon|discount|ersparnis|sie sparen|zahlung|bezahlt|"
     r"betrag|shipping|handling|pfand|bestell(nummer|nr|datum|ung)|"
@@ -123,6 +123,18 @@ _NON_ITEM = re.compile(
     r"verwendungszweck|ladenbeleg|\bvisa\b|mastercard|maestro|american express|"
     r"\biban\b|\bbic\b|\buvp\b|statt\b|sie zahlen|du zahlst|bezahl|abbuchung|"
     r"fällig|ratenzahlung|lieferadresse|rechnungsadresse|kontonummer)",
+    re.IGNORECASE,
+)
+# Headings of recommendation blocks ("Kunden kauften auch …") – everything
+# below them is advertising, not part of the order.
+_RECOMMENDATIONS = re.compile(
+    r"^\W*(kunden,? die .{0,60}(kauften|ansahen)|"
+    r"(das|die(se)?) könnten? (dir|ihnen|euch) (auch )?gefallen|"
+    r"(unsere |weitere |persönliche )?empfehlungen? für (dich|sie)|"
+    r"basierend auf (deinem|ihrem|deinen|ihren)|inspiriert von|"
+    r"ähnliche (artikel|produkte)|(entdecke|entdecken sie) (mehr|weitere)|"
+    r"weitere (artikel|produkte|angebote)|"
+    r"customers who (bought|viewed)|recommended for you|you might also like)",
     re.IGNORECASE,
 )
 _LABEL_ONLY = re.compile(
@@ -577,6 +589,8 @@ def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
     pending_qty: int | None = None
     for cells in rows:
         text = " ".join(cells)
+        if _RECOMMENDATIONS.search(text):
+            break
         prices = [p for p, _ in find_prices(text)]
         if _NON_ITEM.search(text):
             if prices and re.search(r"gesamt|summe|total|betrag", text, re.IGNORECASE):

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from custom_components.smart_inventory.mail_parser import (
+    parse_rows,
     is_purchase_candidate,
     parse_amount,
     parse_message,
@@ -187,3 +188,29 @@ def test_blocked_senders():
         "Ihre Bestellung", "Shop <a@shop.de>", blocked=["a@shop.de"]
     )
     assert is_purchase_candidate("Ihre Bestellung", "Shop <b@shop.de>", blocked=["a@shop.de"])
+
+
+def test_recommendation_block_is_ignored():
+    rows = [
+        ["Bosch ErgoMixx Stabmixer MS6CB61V1", "1", "104,16 €"],
+        ["Gesamtbetrag", "104,16 €"],
+        ["Kunden, die diesen Artikel kauften, kauften auch"],
+        ["Philips Hue Bewegungssensor intelligenter", "34,95 €"],
+        ["Das könnte dir gefallen"],
+        ["Weber Pizzaheber", "49,99 €"],
+    ]
+    items, total = parse_rows(rows)
+    assert [i.name for i in items] == ["Bosch ErgoMixx Stabmixer MS6CB61V1"]
+    assert total == 104.16
+
+
+def test_discount_and_sum_rows_are_no_items():
+    rows = [
+        ["Sneaker Air", "79,95 €"],
+        ["30% Extra", "-23,99 €"],
+        ["Rechnungssumme", "55,96 €"],
+        ["Verkauft von: Amazon EU S.a.r.L.", "55,96 €"],
+    ]
+    items, total = parse_rows(rows)
+    assert [i.name for i in items] == ["Sneaker Air"]
+    assert total == 55.96

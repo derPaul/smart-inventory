@@ -296,7 +296,10 @@ class MailImporter:
             if created and prefix:
                 await self._drop_placeholders(prefix)
             result = method
-        elif not self._too_cheap(mail.total) and await self._placeholder_wanted(
+        elif (
+            (mail.total is not None or not self._min_price())
+            and not self._too_cheap(mail.total)
+        ) and await self._placeholder_wanted(
             mail, prefix
         ):
             placeholder = ParsedItem(
