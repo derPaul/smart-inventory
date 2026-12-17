@@ -9,6 +9,7 @@ class FakeIMAP:
     mailboxes: dict[str, dict[int, bytes]] = {}
     uidvalidity = 1
     peeked_only = True
+    gm_queries: list[str] = []
 
     def __init__(self, host, port, ssl_context=None, timeout=None):
         self.host = host
@@ -44,6 +45,12 @@ class FakeIMAP:
                 uids = [u for u in box if u >= start] or [max(box)]
             else:
                 uids = list(box)
+            if "X-GM-RAW" in args:
+                # Gmail category search: test mails mark their category in a header
+                query = args[args.index("X-GM-RAW") + 1].strip('"')
+                category = query.split(":", 1)[1].encode()
+                uids = [u for u in uids if b"X-Test-Category: " + category in box[u]]
+                FakeIMAP.gm_queries.append(query)
             return "OK", [" ".join(str(u) for u in sorted(uids)).encode()]
         if command == "FETCH":
             uids, what = args

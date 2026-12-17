@@ -24,6 +24,7 @@ from .const import (
     CONF_DEFAULT_DEPRECIATION_YEARS,
     CONF_EXCLUDE_KEYWORDS,
     CONF_FOLDERS,
+    CONF_GMAIL_PURCHASES,
     CONF_INCLUDE_KEYWORDS,
     CONF_LOOKBACK_DAYS,
     CONF_MIN_PRICE,
@@ -228,6 +229,7 @@ class MailAccountSubentryFlow(ConfigSubentryFlow):
                 vol.Required(
                     CONF_FOLDERS, default=DEFAULT_FOLDERS.get(provider, "INBOX")
                 ): selector.TextSelector(),
+                vol.Optional(CONF_GMAIL_PURCHASES, default=False): selector.BooleanSelector(),
             }
         )
         return self.async_show_form(
@@ -272,21 +274,23 @@ class MailAccountSubentryFlow(ConfigSubentryFlow):
                 return self.async_update_and_abort(
                     self._get_entry(), subentry, data=data
                 )
-        return self.async_show_form(
-            step_id="reconfigure",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional(CONF_PASSWORD): selector.TextSelector(
-                        selector.TextSelectorConfig(
-                            type=selector.TextSelectorType.PASSWORD
-                        )
-                    ),
-                    vol.Required(
-                        CONF_FOLDERS, default=subentry.data.get(CONF_FOLDERS, "INBOX")
-                    ): selector.TextSelector(),
-                    vol.Required(CONF_HOST, default=subentry.data[CONF_HOST]): str,
-                    vol.Required(CONF_PORT, default=subentry.data[CONF_PORT]): int,
-                }
+        fields: dict[Any, Any] = {
+            vol.Optional(CONF_PASSWORD): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
             ),
-            errors=errors,
+            vol.Required(
+                CONF_FOLDERS, default=subentry.data.get(CONF_FOLDERS, "INBOX")
+            ): selector.TextSelector(),
+        }
+        if str(subentry.data.get(CONF_HOST, "")).lower().endswith("gmail.com"):
+            fields[
+                vol.Optional(
+                    CONF_GMAIL_PURCHASES,
+                    default=bool(subentry.data.get(CONF_GMAIL_PURCHASES, False)),
+                )
+            ] = selector.BooleanSelector()
+        fields[vol.Required(CONF_HOST, default=subentry.data[CONF_HOST])] = str
+        fields[vol.Required(CONF_PORT, default=subentry.data[CONF_PORT])] = int
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=vol.Schema(fields), errors=errors
         )

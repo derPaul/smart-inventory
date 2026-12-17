@@ -35,6 +35,9 @@ SUBENTRY_MAIL = "mail_account"
 
 CONF_PROVIDER = "provider"
 CONF_FOLDERS = "folders"
+# Gmail only: restrict the search to Gmail's "Purchases" category
+CONF_GMAIL_PURCHASES = "gmail_purchases_only"
+GMAIL_PURCHASES_QUERY = "category:purchases"
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_LOOKBACK_DAYS = "lookback_days"
 CONF_INCLUDE_KEYWORDS = "include_keywords"

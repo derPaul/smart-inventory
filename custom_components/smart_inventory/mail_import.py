@@ -20,6 +20,8 @@ from .const import (
     CONF_CREATE_PLACEHOLDER,
     CONF_EXCLUDE_KEYWORDS,
     CONF_FOLDERS,
+    CONF_GMAIL_PURCHASES,
+    GMAIL_PURCHASES_QUERY,
     CONF_INCLUDE_KEYWORDS,
     CONF_LOOKBACK_DAYS,
     CONF_MIN_PRICE,
@@ -60,6 +62,13 @@ _LOGGER = logging.getLogger(__name__)
 
 _PURCHASE_HINT = re.compile(r"bestell|auftrag|\border\b|kauf", re.IGNORECASE)
 CONTINUE_DELAY = 30  # seconds between windows of a long (deep) scan
+
+
+def gmail_purchases_only(data: Any) -> bool:
+    """The account is a Gmail account set to search the "Purchases" category only."""
+    return bool(data.get(CONF_GMAIL_PURCHASES)) and str(data.get(CONF_HOST, "")).lower().endswith(
+        "gmail.com"
+    )
 
 
 def split_list(value: Any) -> list[str]:
@@ -292,9 +301,16 @@ class MailImporter:
             days=int(self._options.get(CONF_LOOKBACK_DAYS, DEFAULT_LOOKBACK_DAYS))
         )
         db = self.manager.db
+        gmail_query = GMAIL_PURCHASES_QUERY if gmail_purchases_only(data) else None
+
+        def state_key(folder: str) -> str:
+            # the filtered search keeps its own position: switching the option
+            # on starts a fresh look back, switching it off resumes the old one
+            return f"{folder}#{gmail_query}" if gmail_query else folder
+
         states = {
             folder: await self.hass.async_add_executor_job(
-                db.get_mail_state, account.subentry_id, folder
+                db.get_mail_state, account.subentry_id, state_key(folder)
             )
             for folder in folders
         }
@@ -315,6 +331,7 @@ class MailImporter:
                         is_candidate=lambda subj, sender: is_purchase_candidate(
                             subj, sender, include=include, exclude=exclude, blocked=blocked
                         ),
+                        gmail_query=gmail_query,
                     )
                     for folder in folders
                 }
@@ -352,7 +369,7 @@ class MailImporter:
             await self.hass.async_add_executor_job(
                 db.set_mail_state,
                 account.subentry_id,
-                folder,
+                state_key(folder),
                 folder_result.uidvalidity,
                 folder_result.last_uid,
             )

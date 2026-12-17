@@ -66,10 +66,12 @@
             "provider": "Provider",
             "username": "E-mail address",
             "password": "Password / app password",
-            "folders": "Folders"
+            "folders": "Folders",
+            "gmail_purchases_only": "Gmail: only “Purchases” category"
           },
           "data_description": {
-            "folders": "Comma separated, e.g. INBOX, Orders"
+            "folders": "Comma separated, e.g. INBOX, Orders",
+            "gmail_purchases_only": "Searches only mails Gmail sorted into the “Purchases” category. Faster and less advertising, but order mails Gmail put elsewhere are missed. Ignored for other providers."
           }
         },
         "server": {
@@ -85,7 +87,11 @@
             "password": "New password (empty = unchanged)",
             "folders": "Folders",
             "host": "Host",
-            "port": "Port"
+            "port": "Port",
+            "gmail_purchases_only": "Gmail: only “Purchases” category"
+          },
+          "data_description": {
+            "gmail_purchases_only": "Searches only mails Gmail sorted into the “Purchases” category. Faster and less advertising, but order mails Gmail put elsewhere are missed. Ignored for other providers."
           }
         }
       },

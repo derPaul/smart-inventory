@@ -603,3 +603,48 @@ async def test_mail_debug(hass: HomeAssistant, tmp_path, hass_ws_client):
     assert mails[0]["order_number"] == "12345"
     assert mails[0]["items"][0]["name"] == "Akku-Staubsauger X5"
     assert "Akku-Staubsauger" in mails[0]["rows"]
+
+
+def _gmail_account(purchases_only: bool):
+    return ConfigSubentryData(
+        data={**ACCOUNT, "provider": "gmail", "username": "paul@gmail.com",
+              "host": "imap.gmail.com", "gmail_purchases_only": purchases_only},
+        subentry_type="mail_account", title="paul@gmail.com", unique_id=None,
+    )
+
+
+def _with_category(raw: bytes, category: str) -> bytes:
+    return f"X-Test-Category: {category}\r\n".encode() + raw
+
+
+@pytest.mark.parametrize("purchases_only", [True, False])
+async def test_gmail_purchases_only(hass: HomeAssistant, tmp_path, purchases_only):
+    body = "Bestellung {no}\r\n\r\n1 x {name}    249,00 EUR"
+    FakeIMAP.gm_queries = []
+    FakeIMAP.mailboxes["INBOX"] = {
+        1: _with_category(_mail("Ihre Bestellung bei MyShop", "MyShop <order@myshop.de>",
+                                body.format(no="12345", name="Akku-Staubsauger X5"), "g1@x"),
+                          "purchases"),
+        2: _with_category(_mail("Ihre Bestellung bei Anderswo", "Anderswo <order@anderswo.de>",
+                                body.format(no="67890", name="Kaffeemaschine K2"), "g2@x"),
+                          "updates"),
+    }
+    entry = await _setup(hass, tmp_path, [_gmail_account(purchases_only)])
+    await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
+    names = sorted(i["name"] for i in await entry.runtime_data.async_list())
+    if purchases_only:
+        assert names == ["Akku-Staubsauger X5"]
+        assert FakeIMAP.gm_queries and set(FakeIMAP.gm_queries) == {"category:purchases"}
+    else:
+        assert names == ["Akku-Staubsauger X5", "Kaffeemaschine K2"]
+        assert FakeIMAP.gm_queries == []
+
+
+async def test_purchases_only_ignored_for_other_providers(hass: HomeAssistant, tmp_path):
+    FakeIMAP.gm_queries = []
+    data = {**ACCOUNT, "gmail_purchases_only": True}  # web.de
+    sub = ConfigSubentryData(data=data, subentry_type="mail_account", title="paul@web.de",
+                             unique_id=None)
+    await _setup(hass, tmp_path, [sub])
+    await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
+    assert FakeIMAP.gm_queries == []

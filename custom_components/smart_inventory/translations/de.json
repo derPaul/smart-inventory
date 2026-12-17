@@ -66,10 +66,12 @@
             "provider": "Anbieter",
             "username": "E-Mail-Adresse",
             "password": "Passwort / App-Passwort",
-            "folders": "Ordner"
+            "folders": "Ordner",
+            "gmail_purchases_only": "Gmail: nur Kategorie „Käufe“"
           },
           "data_description": {
-            "folders": "Kommagetrennt, z. B. INBOX, Bestellungen"
+            "folders": "Kommagetrennt, z. B. INBOX, Bestellungen",
+            "gmail_purchases_only": "Durchsucht nur Mails, die Gmail selbst als „Käufe“ einsortiert hat. Schneller und weniger Werbung, aber Bestellmails in anderen Kategorien werden übersehen. Bei anderen Anbietern ohne Wirkung."
           }
         },
         "server": {
@@ -85,7 +87,11 @@
             "password": "Neues Passwort (leer = unverändert)",
             "folders": "Ordner",
             "host": "Server",
-            "port": "Port"
+            "port": "Port",
+            "gmail_purchases_only": "Gmail: nur Kategorie „Käufe“"
+          },
+          "data_description": {
+            "gmail_purchases_only": "Durchsucht nur Mails, die Gmail selbst als „Käufe“ einsortiert hat. Schneller und weniger Werbung, aber Bestellmails in anderen Kategorien werden übersehen. Bei anderen Anbietern ohne Wirkung."
           }
         }
       },

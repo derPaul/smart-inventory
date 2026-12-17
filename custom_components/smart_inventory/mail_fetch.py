@@ -119,19 +119,25 @@ def fetch_folder(
     last_uid: int | None,
     since: date,
     is_candidate: Callable[[str, str], bool],
+    gmail_query: str | None = None,
 ) -> FolderResult:
-    """Return new candidate messages of one folder since the last run."""
+    """Return new candidate messages of one folder since the last run.
+
+    gmail_query narrows the search with Gmail's X-GM-RAW extension, e.g.
+    "category:purchases" for the "Purchases" category.
+    """
     typ, data = conn.select(_quote(folder), readonly=True)
     if typ != "OK":
         raise MailConnectionError(f"Ordner '{folder}' nicht gefunden: {data!r}")
     _, validity = conn.response("UIDVALIDITY")
     current_validity = int(validity[0]) if validity and validity[0] else None
 
+    extra: tuple[str, ...] = ("X-GM-RAW", _quote(gmail_query)) if gmail_query else ()
     if last_uid is None or current_validity != uidvalidity:
-        typ, data = conn.uid("SEARCH", None, "SINCE", _imap_date(since))
+        typ, data = conn.uid("SEARCH", None, "SINCE", _imap_date(since), *extra)
         uids = _uids(data)
     else:
-        typ, data = conn.uid("SEARCH", None, "UID", f"{last_uid + 1}:*")
+        typ, data = conn.uid("SEARCH", None, "UID", f"{last_uid + 1}:*", *extra)
         # "n:*" always returns the newest mail, even if it is older than n
         uids = [u for u in _uids(data) if u > last_uid]
     if typ != "OK":
