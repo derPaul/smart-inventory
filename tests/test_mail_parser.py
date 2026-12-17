@@ -698,3 +698,22 @@ def test_product_names_survive(text, expected):
     from custom_components.smart_inventory.mail_parser import _looks_like_name, clean_name
     assert clean_name(text) == expected
     assert _looks_like_name(expected)
+
+
+def test_summary_row_does_not_turn_address_into_item():
+    rows = [
+        ["Auftragsnummer: TRN50232888"],
+        ["Paul Muster"], ["Clayallee 172"], ["14195 Berlin"],
+        ["1 Artikel", "309,99 €"],
+        ["Lieferkosten", "3,99 €"],
+        ["Rabatt", "-20,00 €"],
+        ["Gesamtpreis", "293,98 €"],
+        ["Zusammenfassung"],
+        ['Apple Magic Keyboard schwarz für das iPad Pro 11" [2. Generation, QWERTZ]'],
+        ["Preis: 309,99 €"],
+    ]
+    items, total = parse_rows(rows)
+    assert [(i.name, i.price) for i in items] == [
+        ('Apple Magic Keyboard schwarz für das iPad Pro 11" [2. Generation, QWERTZ]', 309.99)
+    ]
+    assert total == 293.98

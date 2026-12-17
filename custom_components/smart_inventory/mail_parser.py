@@ -128,7 +128,7 @@ MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
 
 # Row keywords that mark totals, fees etc. – never a product.
 _NON_ITEM = re.compile(
-    r"(zwischensumme|summe\b|gesamt|angebote? des tages|\d+ ?% ?extra|verkauft von|versandt von|\btotal|subtotal|versand|lieferung\b|"
+    r"(^\W*\d+\s+(artikel|positionen|position)\b|zwischensumme|summe\b|gesamt|angebote? des tages|\d+ ?% ?extra|verkauft von|versandt von|\btotal|subtotal|versand|lieferung\b|"
     r"liefer(kosten|gebühr)|porto|\bmwst|\bust\b|\b(mehrwert|umsatz)?steuer\b|\btax\b|"
     r"rabatt|gutschein|coupon|discount|ersparnis|sie sparen|zahlung|bezahlt|"
     r"betrag|shipping|handling|pfand|bestell(nummer|nr|datum|ung)|"
@@ -656,7 +656,9 @@ _JUNK_NAME = re.compile(
     r"^bis zu -?\d+ ?%|folgende konto|erfolgreich|^kostenlos|"
     r"^(abbildung|aktionscode|promotion|bestellübersicht|inklusive|endpreis|warenwert|"
     r"zu zahlen|passend dazu|größe standard)\W*$|"
-    # an address ("14195 Berlin") or a time ("14:00 Uhr")
+    # a street ("Clayallee 172", "Siedlerweg 33"), an address ("14195 Berlin"), a time
+    r"^[A-ZÄÖÜ][\wäöüß.-]*(straße|strasse|str\.|weg|allee|platz|damm|ring|gasse|chaussee|ufer|steig)"
+    r"\s+\d{1,4}\s?[a-zA-Z]?$|"
     r"^\d{5}\s+[A-ZÄÖÜ][\w.äöüß-]+(\s+[A-ZÄÖÜ][\w.äöüß-]+)?$|^\d{1,2}[:.]\d{2}\s*uhr$|"
     # an article code ("COP-2HT-D32-H4W")
     r"^(?=[A-Z0-9-]*\d)[A-Z0-9]+(?:-[A-Z0-9]+){2,}$",
