@@ -662,3 +662,39 @@ def test_quantity_prefix_and_discount_line():
         ("Metzler Mülltonnenbox mit Pflanzdach | 4er | 240l", 1189.15),
         ("Rain Bird Verteilerrohr XFD 100 m", 57.94),
     ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/ Stück", "€ / Stk.", "Ø 20 cm x 5 cm", "58x201 cm", "spacegrau",
+        "Eiche Dekor / Schwarz", "Weiß / Eiche Artisan Dekor", "dunkles Beigegrün",
+        "14195 Berlin", "14:00 Uhr", "ab Warenkorbwert", "ca. 3-4 Werktage",
+        "1. Warenkorbwert unter und/oder Sendung enthält weniger als 1kg Kaffee: .",
+        "Ab einem Einkauf von . Gültig bis zum: 10.10.2025", "BIS ZU -30% SICHERN",
+        "Ref. : M71336", "Prod.Nr. 27809871", "Webcode: 1361967", "Modell: 623093 K5I0S 9742",
+        "Plattform: PC (Digital)", "Format : 100ML - 3.4 FL.OZ", "Rahmen: • Schwarz",
+        "Abbildung", "Endpreis", "Warenwert", "Zu Zahlen", "Lieferzuschlag", "Passend dazu ›",
+        "COP-2HT-D32-H4W", "auf das folgende Konto",
+    ],
+)
+def test_not_a_product_name(text):
+    from custom_components.smart_inventory.mail_parser import _looks_like_name, clean_name
+    assert not _looks_like_name(clean_name(text))
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("'WMNS AIR MAX THEA' Sneaker Damen", "WMNS AIR MAX THEA Sneaker Damen"),
+        ("Artikel: Kugelbahn Baukasten maxi 213-tlg.", "Kugelbahn Baukasten maxi 213-tlg."),
+        ("Gunnared dunkelgrau", "Gunnared dunkelgrau"),
+        ("3er-Bettsofa", "3er-Bettsofa"),
+        ("LG 32UN650-W.BEU", "LG 32UN650-W.BEU"),
+        ("Bogenleuchte - Nickel - 1 flammig - schwarz", "Bogenleuchte - Nickel - 1 flammig - schwarz"),
+    ],
+)
+def test_product_names_survive(text, expected):
+    from custom_components.smart_inventory.mail_parser import _looks_like_name, clean_name
+    assert clean_name(text) == expected
+    assert _looks_like_name(expected)

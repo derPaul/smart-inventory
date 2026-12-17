@@ -155,7 +155,7 @@ _RECOMMENDATIONS = re.compile(
     r"weiter einkaufen|wir freuen uns auf (ihren|deinen|euren) nächsten besuch|"
     r"(top-?)?angebote (des tages )?für (sie|dich)|(dein|ihr) einkaufswagen|"
     r"angebote des tages|auf artikel bezogen|die (du|sie) angesehen (hast|haben)|"
-    r"beliebt und passend|anzeigen passend zu|passend zu (ihren|deinen) interessen|"
+    r"beliebt und passend|^\W*passend dazu\W*$|anzeigen passend zu|passend zu (ihren|deinen) interessen|"
     r"weitere artikel des verkäufers|weitere .{0,15}angebote|angebote, die (ihnen|dir) gefallen|"
     r"ein tipp für (sie|dich)|diesen verkäufer speichern|erfahren sie es als erster|^\W*(sofort-kaufen|oder preisvorschlag)\W*$)",
     re.IGNORECASE,
@@ -636,7 +636,8 @@ _TRAILING_ELLIPSIS = re.compile(r"\s*(?:[|,;:–—-]\s*)?(?:\.{2,}|…)\s*$")
 _LEADING_MARKS = re.compile(r"^[\s✔✓✅☑️\u2022*#>-]+")
 # "Größe: S/M", "Lieferart: Paketdienst", "Art. Nr.: 123" – a field, not a product
 _LABEL_VALUE = re.compile(
-    r"^\(?(herstellergröße|hersteller-größe|lieferart|versandart|zahlart|farbe|colou?r|größe|groesse|size|variante|"
+    r"^\(?(herstellergröße|hersteller-größe|ref\.?|prod\.?\s*-?nr\.?|webcode|modell|plattform|"
+    r"format|rahmen|lieferart|versandart|zahlart|farbe|colou?r|größe|groesse|size|variante|"
     r"ausführung|art\.?\s*-?nr\.?|artikel\s*-?nr\.?|artikelnummer|ean|sku|"
     r"stückpreis|einzelpreis|menge|anzahl|marke|hersteller)\s*[:.]",
     re.IGNORECASE,
@@ -649,7 +650,16 @@ _JUNK_NAME = re.compile(
     # a date phrase: "bis zum 20.08.18", "ab 01.03."
     r"^(bis|ab|vom|am|seit|gültig)\b.{0,12}\d{1,2}\.\d{1,2}\.|"
     # a percentage line: "Corporate Benefits 15.00%"
-    r"\d+(?:[.,]\d+)?\s?%$",
+    r"\d+(?:[.,]\d+)?\s?%$|"
+    # shipping and voucher conditions, totals, captions
+    r"warenkorbwert|ab einem einkauf|gültig bis|werktage|\bzuschlag|zuschlag$|"
+    r"^bis zu -?\d+ ?%|folgende konto|erfolgreich|^kostenlos|"
+    r"^(abbildung|aktionscode|promotion|bestellübersicht|inklusive|endpreis|warenwert|"
+    r"zu zahlen|passend dazu|größe standard)\W*$|"
+    # an address ("14195 Berlin") or a time ("14:00 Uhr")
+    r"^\d{5}\s+[A-ZÄÖÜ][\w.äöüß-]+(\s+[A-ZÄÖÜ][\w.äöüß-]+)?$|^\d{1,2}[:.]\d{2}\s*uhr$|"
+    # an article code ("COP-2HT-D32-H4W")
+    r"^(?=[A-Z0-9-]*\d)[A-Z0-9]+(?:-[A-Z0-9]+){2,}$",
     re.IGNORECASE,
 )
 
@@ -664,8 +674,12 @@ def clean_name(text: str | None) -> str:
         text = text[1:-1].strip()
     text = _TRAILING_ELLIPSIS.sub("", text)
     text = _LEADING_MARKS.sub("", text)
+    text = re.sub(r"^(artikel|produkt|bezeichnung)\s*:\s*", "", text, flags=re.IGNORECASE)
     if len(text) > 2 and text[0] in "'\"„“‚‘" and text[-1] in "'\"“”‘’":
         text = text[1:-1].strip()
+    else:
+        # "'WMNS AIR MAX THEA' Sneaker Damen"
+        text = re.sub(r"^['\"„“‚‘]([^'\"“”‘’]{2,})['\"“”‘’]\s+", r"\1 ", text)
     for opening, closing in ("()", "[]"):
         # truncated names end in an unclosed bracket: "Fernseher (4K, Dual"
         if text.count(opening) > text.count(closing) and text.rfind(opening) > 0:
@@ -673,8 +687,27 @@ def clean_name(text: str | None) -> str:
     return text.strip(" |,;:–—-")
 
 
+# Words of a variant line ("Eiche Dekor / Schwarz", "spacegrau", "162 x 40 cm")
+_VARIANT_WORDS = re.compile(
+    r"^(?:(?:hell|dunkel|space|mittel|anthrazit|matt)?"
+    r"(?:weiß|weiss|schwarz|grau|braun|beige|beigegrün|grün|blau|rot|gelb|rosa|pink|silber|gold|"
+    r"natur|creme|anthrazit|taupe|oliv|eiche|buche|nussbaum|walnuss|kiefer|teak|dekor|artisan|"
+    r"massivholz|holz|textil|stoff|metall|glas|leder|samt|leinen|nickel|chrom|messing|"
+    r"dunkles|helles|las\.?|lasiert|faltbar|stück|stk\.?|cm|mm|m|x|ø)|\d+(?:[.,]\d+)?(?:[x×]\d+(?:[.,]\d+)?)*(?:cm|mm|m)?|[x×/€•.,:;()+-]+)$",
+    re.IGNORECASE,
+)
+
+
+def _is_variant_line(text: str) -> bool:
+    words = re.split(r"[\s/|–—-]+", text.strip())
+    words = [w for w in words if w]
+    return bool(words) and all(_VARIANT_WORDS.match(w) for w in words)
+
+
 def _looks_like_name(text: str) -> bool:
     text = text.strip()
+    if _is_variant_line(text):
+        return False
     if not 3 <= len(text) <= 200:
         return False
     if _LABEL_ONLY.match(text) or _NON_ITEM.search(text):
