@@ -57,6 +57,8 @@ class SmartInventoryPanel extends HTMLElement {
     this._filters = { search: "", category: "", area_id: "", status: "" };
     this._detail = null;
     this._loaded = false;
+    this._selected = new Set();
+    this._lastPicked = null;
   }
 
   set hass(hass) {
@@ -107,6 +109,8 @@ class SmartInventoryPanel extends HTMLElement {
       // an older, slower answer must not overwrite a newer search
       if (seq !== this._loadSeq) return;
       this._items = res.items;
+      const visible = new Set(this._items.map((i) => i.id));
+      for (const id of [...this._selected]) if (!visible.has(id)) this._selected.delete(id);
       this._categories = res.categories;
       this._stats = res.stats;
       this._currency = res.currency || "EUR";
@@ -256,6 +260,7 @@ class SmartInventoryPanel extends HTMLElement {
     list.innerHTML = `
       <table>
         <thead><tr>
+          <th class="sel"><input type="checkbox" id="sel-all" title="Alle angezeigten auswählen"></th>
           <th>Artikel</th><th>Kategorie</th><th>Ort</th>
           <th class="num">Kaufwert</th><th class="num">Zeitwert</th><th></th>
         </tr></thead>
@@ -273,7 +278,8 @@ class SmartInventoryPanel extends HTMLElement {
                 group && next?.duplicate_group !== group ? "dup-last" : "",
               ].filter(Boolean).join(" ");
               return `
-          <tr data-id="${esc(i.id)}" class="${esc(classes)}">
+          <tr data-id="${esc(i.id)}" class="${esc(classes)}${this._selected.has(i.id) ? " selected" : ""}">
+            <td class="sel"><input type="checkbox" data-sel="${index}" ${this._selected.has(i.id) ? "checked" : ""}></td>
             <td>
               <div class="name">${i.quantity > 1 ? `${i.quantity} × ` : ""}${esc(i.name)}
                 ${i.status !== "active" ? `<span class="badge">${esc(STATUS_LABELS[i.status] || i.status)}</span>` : ""}
@@ -299,11 +305,77 @@ class SmartInventoryPanel extends HTMLElement {
     list.querySelectorAll("tr[data-id]").forEach((row) =>
       row.addEventListener("click", () => this._openDetail(row.dataset.id))
     );
+    list.querySelectorAll("td.sel").forEach((cell) =>
+      cell.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const box = cell.querySelector("input");
+        if (ev.target !== box) box.checked = !box.checked;
+        this._pick(Number(box.dataset.sel), box.checked, ev.shiftKey);
+      })
+    );
+    const all = root.getElementById("sel-all");
+    all.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (all.checked) this._items.forEach((i) => this._selected.add(i.id));
+      else this._selected.clear();
+      this._lastPicked = null;
+      this._syncSelection();
+    });
+    this._syncSelection();
+  }
+
+  _pick(index, checked, range) {
+    // shift-click selects or clears everything between the last pick and this one
+    const from = range && this._lastPicked !== null ? Math.min(this._lastPicked, index) : index;
+    const to = range && this._lastPicked !== null ? Math.max(this._lastPicked, index) : index;
+    for (let k = from; k <= to; k++) {
+      const id = this._items[k].id;
+      if (checked) this._selected.add(id);
+      else this._selected.delete(id);
+    }
+    this._lastPicked = index;
+    this._syncSelection();
+  }
+
+  _syncSelection() {
+    const root = this.shadowRoot;
+    root.querySelectorAll("tr[data-id]").forEach((row) => {
+      const on = this._selected.has(row.dataset.id);
+      row.classList.toggle("selected", on);
+      const box = row.querySelector("input[data-sel]");
+      if (box) box.checked = on;
+    });
+    const all = root.getElementById("sel-all");
+    if (all) {
+      const n = this._selected.size;
+      all.checked = n > 0 && n === this._items.length;
+      all.indeterminate = n > 0 && n < this._items.length;
+    }
+    this._renderBulk();
   }
 
   _renderBulk() {
     const bar = this.shadowRoot.getElementById("bulk");
     const groups = new Set(this._items.map((i) => i.duplicate_group).filter(Boolean));
+    const picked = this._items.filter((i) => this._selected.has(i.id));
+    if (picked.length) {
+      bar.classList.remove("hidden");
+      const open = picked.filter((i) => i.status !== "active").length;
+      bar.innerHTML = `
+        <span><b>${picked.length}</b> ausgewählt</span>
+        <button class="small" data-clear>Auswahl aufheben</button>
+        <span class="spacer"></span>
+        <button data-sel-action="confirm" ${open ? "" : "disabled"}>Übernehmen${open && open < picked.length ? ` (${open})` : ""}</button>
+        <button class="danger" data-sel-action="delete">Löschen</button>`;
+      bar.querySelector("[data-clear]").addEventListener("click", () => {
+        this._selected.clear();
+        this._syncSelection();
+      });
+      bar.querySelectorAll("[data-sel-action]").forEach((b) =>
+        b.addEventListener("click", () => this._bulkSelected(b.dataset.selAction, picked))
+      );
+      return;
+    }
     const pending = this._filters.status === "pending" && this._items.length > 0;
     const show = pending || groups.size > 0;
     bar.classList.toggle("hidden", !show);
@@ -334,6 +406,29 @@ class SmartInventoryPanel extends HTMLElement {
     try {
       const res = await this._hass.callWS(msg);
       this._toast(`${res.count} Doubletten verworfen.`);
+      await this._load();
+    } catch (err) {
+      this._toast(`Fehler: ${err.message || err}`);
+    }
+  }
+
+  async _bulkSelected(action, picked) {
+    const n = picked.length;
+    const confirmed = picked.filter((i) => i.status === "active").length;
+    let question;
+    if (action === "delete") {
+      question = `${n} ausgewählte Einträge löschen?`;
+      if (confirmed) question += `\n\nAchtung: ${confirmed} davon sind bereits bestätigte Artikel – sie werden samt Anleitungen endgültig gelöscht.`;
+    } else {
+      question = `${n - confirmed} ausgewählte Einträge als geprüft übernehmen?`;
+    }
+    if (!confirm(question)) return;
+    const ids = action === "delete" ? picked.map((i) => i.id)
+      : picked.filter((i) => i.status !== "active").map((i) => i.id);
+    try {
+      const res = await this._hass.callWS({ type: `${DOMAIN}/bulk`, action, ids });
+      this._toast(`${res.count} Einträge ${action === "delete" ? "gelöscht" : "übernommen"}.`);
+      this._selected.clear();
       await this._load();
     } catch (err) {
       this._toast(`Fehler: ${err.message || err}`);
@@ -779,6 +874,10 @@ const STYLE = `
   button.icon { border: none; background: none; padding: 4px 8px; font-size: 16px; }
   .list { background: var(--card-background-color); border-radius: var(--si-radius); border: 1px solid var(--divider-color); overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; }
+  th.sel, td.sel { width: 28px; padding-right: 0; cursor: pointer; }
+  td.sel input, th.sel input { width: 18px; height: 18px; margin: 0; cursor: pointer; }
+  tr.selected td { background: rgba(var(--rgb-primary-color, 3,169,244), .10); }
+  .bulk button[disabled] { opacity: .45; cursor: default; }
   th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--divider-color); vertical-align: top; }
   th { font-size: 12px; text-transform: uppercase; color: var(--secondary-text-color); font-weight: 500; }
   tbody tr { cursor: pointer; }

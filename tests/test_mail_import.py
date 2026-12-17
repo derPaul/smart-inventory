@@ -491,6 +491,30 @@ async def test_bulk_delete_by_ids(hass: HomeAssistant, tmp_path, hass_ws_client)
     assert [i["id"] for i in await entry.runtime_data.async_list()] == [keep["id"]]
 
 
+async def test_bulk_selection_confirms_and_deletes_any_status(
+    hass: HomeAssistant, tmp_path, hass_ws_client
+):
+    entry = await _setup(hass, tmp_path, [_account()])
+    await hass.services.async_call(DOMAIN, "scan_email", {}, blocking=True)
+    items = await entry.runtime_data.async_list()
+    first, rest = items[0], items[1:]
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": f"{DOMAIN}/bulk", "action": "confirm", "ids": [first["id"]]}
+    )
+    assert (await client.receive_json())["result"]["count"] == 1
+    # an explicit selection may delete confirmed items too
+    await client.send_json_auto_id(
+        {"type": f"{DOMAIN}/bulk", "action": "delete", "ids": [first["id"], rest[0]["id"]]}
+    )
+    assert (await client.receive_json())["result"]["count"] == 2
+    left = await entry.runtime_data.async_list()
+    assert [i["id"] for i in left] == [i["id"] for i in rest[1:]]
+    # an empty selection is no licence to delete everything
+    await client.send_json_auto_id({"type": f"{DOMAIN}/bulk", "action": "delete", "ids": []})
+    assert not (await client.receive_json())["success"]
+
+
 async def test_bulk_delete_email_only_keeps_manual_and_manuals(
     hass: HomeAssistant, tmp_path, hass_ws_client
 ):

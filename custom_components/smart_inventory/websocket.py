@@ -186,9 +186,12 @@ async def ws_bulk(hass, connection, msg):
         filters["source"] = msg["source"]
     if msg.get("without_manuals"):
         filters["without_manuals"] = True
-    if msg["action"] == "delete" and filters.get("status") != "pending":
-        # Safety net: bulk delete only works on unconfirmed items.
-        connection.send_error(msg["id"], "invalid", "Bulk delete requires status pending")
+    if msg["action"] == "delete" and filters.get("status") != "pending" and not msg.get("ids"):
+        # Safety net: a filter alone deletes only unconfirmed items; confirmed
+        # ones go only when the user picked them one by one (ids).
+        connection.send_error(
+            msg["id"], "invalid", "Bulk delete requires status pending or explicit ids"
+        )
         return
     count = await get_manager(hass).async_bulk(msg["action"], filters)
     connection.send_result(msg["id"], {"count": count})
