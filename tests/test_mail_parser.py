@@ -675,7 +675,9 @@ def test_quantity_prefix_and_discount_line():
         "Ref. : M71336", "Prod.Nr. 27809871", "Webcode: 1361967", "Modell: 623093 K5I0S 9742",
         "Plattform: PC (Digital)", "Format : 100ML - 3.4 FL.OZ", "Rahmen: • Schwarz",
         "Abbildung", "Endpreis", "Warenwert", "Zu Zahlen", "Lieferzuschlag", "Passend dazu ›",
-        "COP-2HT-D32-H4W", "auf das folgende Konto",
+        "COP-2HT-D32-H4W", "auf das folgende Konto", "Apple Pay", "BLACK50", "LOY5F6ZZUITU",
+        "Herzliche Grüße", "Position", "Sonntag, 12. Juni 2022",
+        "Passend für: Gardena Akku-/ Teleskopentaster",
     ],
 )
 def test_not_a_product_name(text):

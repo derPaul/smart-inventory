@@ -660,6 +660,11 @@ _JUNK_NAME = re.compile(
     r"^[A-ZÄÖÜ][\wäöüß.-]*(straße|strasse|str\.|weg|allee|platz|damm|ring|gasse|chaussee|ufer|steig)"
     r"\s+\d{1,4}\s?[a-zA-Z]?$|"
     r"^\d{5}\s+[A-ZÄÖÜ][\w.äöüß-]+(\s+[A-ZÄÖÜ][\w.äöüß-]+)?$|^\d{1,2}[:.]\d{2}\s*uhr$|"
+    # payment methods, greetings, dates, labels
+    r"^(apple|google|amazon) pay$|^(herzliche|viele|liebe|beste) grüße|^position$|^passend für\s*:|"
+    r"^(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag),?\s+\d|"
+    # a voucher code ("BLACK50", "LOY5F6ZZUITU")
+    r"^(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,}$|"
     # an article code ("COP-2HT-D32-H4W")
     r"^(?=[A-Z0-9-]*\d)[A-Z0-9]+(?:-[A-Z0-9]+){2,}$",
     re.IGNORECASE,
