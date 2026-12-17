@@ -101,8 +101,11 @@ class SmartInventoryPanel extends HTMLElement {
     for (const [key, value] of Object.entries(this._filters)) {
       if (value) msg[key] = value;
     }
+    const seq = (this._loadSeq = (this._loadSeq || 0) + 1);
     try {
       const res = await this._hass.callWS(msg);
+      // an older, slower answer must not overwrite a newer search
+      if (seq !== this._loadSeq) return;
       this._items = res.items;
       this._categories = res.categories;
       this._stats = res.stats;
@@ -181,10 +184,13 @@ class SmartInventoryPanel extends HTMLElement {
     root.getElementById("scan").addEventListener("click", () => this._scanMail());
     root.getElementById("log").addEventListener("click", () => this._openMailLog());
     let timer;
-    root.getElementById("search").addEventListener("input", (ev) => {
+    const search = root.getElementById("search");
+    search.addEventListener("input", () => {
+      // read the field itself: in a shadow root ev.target is retargeted to
+      // the panel once the event is over, so it has no value in the timeout
       clearTimeout(timer);
       timer = setTimeout(() => {
-        this._filters.search = ev.target.value.trim();
+        this._filters.search = search.value.trim();
         this._load();
       }, 250);
     });
