@@ -106,7 +106,10 @@ _NOT_A_PURCHASE = re.compile(
     r"(dein|ihr|im) warenkorb|warenkorb wartet|etwas vergessen|"
     r"bestellung abschließen|jetzt bestellen|letzte chance|"
     r"passend zu (ihrer|deiner|ihrem|deinem) (letzten )?(bestellung|einkauf|kauf)|"
-    r"unser tipp|schon gesehen\?|rabatt auf (deine|ihre) bestellung",
+    r"unser tipp|schon gesehen\?|rabatt auf (deine|ihre) bestellung|"
+    # returns, refunds and cancellations list items that were *not* kept
+    r"retoure|rücksendung|rückerstattung|erstattung|gutschrift|storniert|stornierung|"
+    r"\brefund|\breturn (received|confirmation)",
     re.IGNORECASE,
 )
 
@@ -633,14 +636,20 @@ _TRAILING_ELLIPSIS = re.compile(r"\s*(?:[|,;:–—-]\s*)?(?:\.{2,}|…)\s*$")
 _LEADING_MARKS = re.compile(r"^[\s✔✓✅☑️\u2022*#>-]+")
 # "Größe: S/M", "Lieferart: Paketdienst", "Art. Nr.: 123" – a field, not a product
 _LABEL_VALUE = re.compile(
-    r"^(lieferart|versandart|zahlart|farbe|colou?r|größe|groesse|size|variante|"
+    r"^\(?(herstellergröße|hersteller-größe|lieferart|versandart|zahlart|farbe|colou?r|größe|groesse|size|variante|"
     r"ausführung|art\.?\s*-?nr\.?|artikel\s*-?nr\.?|artikelnummer|ean|sku|"
     r"stückpreis|einzelpreis|menge|anzahl|marke|hersteller)\s*[:.]",
     re.IGNORECASE,
 )
 _JUNK_NAME = re.compile(
     r"^(\d+\s+artikel|one size|einheitsgröße|stückpreis|einzelpreis|käuferschutz)$|"
-    r"käuferschutz",
+    r"käuferschutz|"
+    # a remark in brackets: "(Herstellergröße: 36)", "(abzgl. evtl. Rücksendungen)"
+    r"^\(.*\)$|"
+    # a date phrase: "bis zum 20.08.18", "ab 01.03."
+    r"^(bis|ab|vom|am|seit|gültig)\b.{0,12}\d{1,2}\.\d{1,2}\.|"
+    # a percentage line: "Corporate Benefits 15.00%"
+    r"\d+(?:[.,]\d+)?\s?%$",
     re.IGNORECASE,
 )
 
@@ -655,6 +664,8 @@ def clean_name(text: str | None) -> str:
         text = text[1:-1].strip()
     text = _TRAILING_ELLIPSIS.sub("", text)
     text = _LEADING_MARKS.sub("", text)
+    if len(text) > 2 and text[0] in "'\"„“‚‘" and text[-1] in "'\"“”‘’":
+        text = text[1:-1].strip()
     for opening, closing in ("()", "[]"):
         # truncated names end in an unclosed bracket: "Fernseher (4K, Dual"
         if text.count(opening) > text.count(closing) and text.rfind(opening) > 0:
@@ -692,13 +703,27 @@ def _strip_tokens(text: str) -> str:
     text = _PRICE.sub(" ", text)
     text = _QTY.sub(" ", text)
     text = re.sub(r"^\s*\d{1,3}\s*[x×]\s*", " ", text)
+    # "1,00x Mülltonnenbox", "1,00 Mülltonnenbox", "1, Verteilerrohr"
+    text = _LEADING_QTY.sub(" ", text)
     return _norm(text).strip(" -–|:,;")
+
+
+_LEADING_QTY = re.compile(r"^\s*(?:\d{1,3}[.,]\d{1,2}\s*[x×]?|\d{1,3}\s*[x×]|\d{1,3},)\s+(?=\D)")
+# a bare quantity on its own line ("1,00x", "2 x")
+_QTY_LINE = re.compile(r"^\s*\d{1,3}(?:[.,]\d{1,2})?\s*[x×]?\s*$")
+# "-178,37 €": a discount, never a product
+_NEGATIVE_PRICE = re.compile(
+    rf"(?:^|[\s(|])[-−](?:(?:€|EUR)\s?(?:{_AMOUNT})|(?:{_AMOUNT})\s*(?:€|EUR))", re.IGNORECASE
+)
 
 
 def _name_from_cells(cells: list[str]) -> str | None:
     candidates = []
     for cell in cells:
-        first_line = cell.split("\n", 1)[0]
+        lines = [ln for ln in cell.split("\n") if ln.strip()]
+        while len(lines) > 1 and _QTY_LINE.match(lines[0]):
+            lines = lines[1:]  # "1,00x" above the name
+        first_line = lines[0] if lines else ""
         stripped = clean_name(_strip_tokens(clean_name(first_line)))
         if _looks_like_name(stripped):
             candidates.append(stripped)
@@ -805,6 +830,8 @@ def parse_rows(rows: list[list[str]]) -> tuple[list[ParsedItem], float | None]:
             elif prices and _GRAND_TOTAL.search(text) and _NON_ITEM.search(text):
                 grand.append(max(prices))
             continue
+        if prices and any(_NEGATIVE_PRICE.search(cell) for cell in cells):
+            continue  # voucher / discount line
         if _ITEM_META.match(text):
             quantity = _quantity(text)
             if quantity and pending_name:

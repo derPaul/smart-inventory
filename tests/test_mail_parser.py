@@ -106,6 +106,9 @@ def test_parse_amount(text, value):
         ("💧 Schon gesehen? Unser Tipp passend zu Ihrer Bestellung", False),
         ("Bis zu 43 % Osterrabatt auf Deine Bestellung", False),
         ("Bestellbestätigung Nr. 4305674", True),
+        ("ABOUT YOU [DE] - Retourenbestätigung: ayou-139-118336792", False),
+        ("Ihre Rücksendung ist angekommen", False),
+        ("Deine Rückerstattung wurde veranlasst", False),
         ("", False),
     ],
 )
@@ -618,4 +621,44 @@ def test_old_ebay_layout_wow_offers_are_ads():
     items, total = parse_rows(rows)
     assert [(i.name, i.price) for i in items] == [
         ("WESTWING Samt - Tischleuchte Frida Hellgrau Leuchte Lampe Tischlampe", 47.99)
+    ]
+
+
+def test_candidate_filter_ignores_returns_even_with_custom_keywords():
+    # a user's own keyword list replaces the defaults; returns stay excluded
+    assert not is_purchase_candidate("Retourenbestätigung: ayou-1", exclude=["newsletter"])
+
+
+def test_fashion_block_takes_product_not_size_remark():
+    rows = [
+        ["Deine Produkte"],
+        ["Guido Maria Kretschmer Collection\nPullover 'Maike'\nAnzahl: 1\nGröße: S\n"
+         "(Herstellergröße: 36)\nFarbe: Greige\nArtikel-Nr.: GMK0192001000002"],
+        ["79,90 €"],
+        ["Nike\n'Zoom Span 2 WMNS'\nAnzahl: 1\n(Herstellergröße: 37 1/2)"],
+        ["99,99 €"],
+        ["bis zum 20.08.18"],
+        ["(abzgl. evtl. Rücksendungen)", "39,90 €"],
+        ["Gesamtsumme", "219,79 €"],
+    ]
+    items, total = parse_rows(rows)
+    assert [(i.name, i.price) for i in items] == [
+        ("Pullover 'Maike'", 79.9),
+        ("Zoom Span 2 WMNS", 99.99),
+    ]
+    assert total == 219.79
+
+
+def test_quantity_prefix_and_discount_line():
+    rows = [
+        ["Einzelheiten zum Auftrag"],
+        ["1,00x\nMetzler Mülltonnenbox mit Pflanzdach | 4er | 240l", "1.189,15 €"],
+        ["1,00\nCorporate Benefits 15.00%", "-178,37 €"],
+        ["1, Rain Bird Verteilerrohr XFD 100 m", "57,94 €"],
+        ["Gesamtsumme:", "1.068,72 €"],
+    ]
+    items, _ = parse_rows(rows)
+    assert [(i.name, i.price) for i in items] == [
+        ("Metzler Mülltonnenbox mit Pflanzdach | 4er | 240l", 1189.15),
+        ("Rain Bird Verteilerrohr XFD 100 m", 57.94),
     ]
